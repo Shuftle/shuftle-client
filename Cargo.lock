@@ -4719,9 +4719,9 @@ dependencies = [
 
 [[package]]
 name = "shuftlib"
-version = "0.5.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac7d8b0a790e5f72675baf20dc85f9ab9f219047705b271a72db8630065d9d23"
+checksum = "0cb6445985f2b6f4f81547cf8ef8ac3c1118053952bbabf732e516be3e022df9"
 dependencies = [
  "rand",
  "thiserror 2.0.21",

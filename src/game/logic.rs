@@ -34,14 +34,14 @@ struct GameState {
 impl GameState {
     fn new() -> Self {
         Self {
-            session: Session::new(()),
+            session: Session::new(Default::default()),
             last_events: Vec::new(),
         }
     }
 
     /// Keeps the events of `update` that the POV player may receive.
     fn record(&mut self, update: UpdateOf<Tressette>) {
-        self.last_events = update.for_seat(POV).cloned().collect();
+        self.last_events = update.events().for_seat(POV).cloned().collect();
     }
 
     /// Returns the seat the game waits on, if any.
@@ -721,7 +721,8 @@ fn enable_pov(
     mut commands: Commands,
     mut query: Query<(Entity, &Card, &Spot, &mut Sprite)>,
 ) {
-    let playable = game.session.observe(POV).legal_cards();
+    let view = game.session.observe(POV);
+    let playable = view.legal_cards();
     for (entity, card, spot, mut sprite) in query.iter_mut() {
         if *spot != Spot::Hand {
             continue;
