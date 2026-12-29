@@ -15,7 +15,7 @@ use bevy::{
     winit::{UpdateMode, WinitSettings},
 };
 use camera::CameraPlugin;
-use game::{layout::LayoutPlugin, logic::GameLogic, table::TablePlugin};
+use game::{felt::TablePlugin, layout::LayoutPlugin, table::GameLogic};
 use settings::{APP_NAME, SavingPlugin};
 use state::StatePlugin;
 use ui::{hud::HudPlugin, screens::MenuPlugin};

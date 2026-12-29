@@ -17,7 +17,7 @@ use super::{
     widgets::{app_bar, back_arrow, full_screen, menu_button},
 };
 use crate::{
-    game::logic::{GameOver, RestartGame, ShownScore, THEM_COLOR, US_COLOR},
+    game::table::{GameOver, RestartGame, ShownScore, THEM_COLOR, US_COLOR},
     state::{AppState, LeaveDialog, is_back},
 };
 

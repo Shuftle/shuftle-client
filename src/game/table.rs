@@ -1,245 +1,451 @@
-//! The felt the game is played on.
+//! A game at the table: the order things happen in.
+
+mod cards;
+mod markers;
 
 use bevy::{
-    asset::RenderAssetUsages,
+    ecs::{schedule::common_conditions::any_with_component, system::SystemId},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    time::DelayedCommandQueue,
+    window::RequestRedraw,
+};
+use shuftlib::{
+    engine::{Session, Status, UpdateOf},
+    tressette::{Action, Event, PerTeam, Seat, Team, Tressette},
 };
 
-use super::layout::TableLayout;
-use crate::settings::{FeltColour, TableLook};
+use self::{
+    cards::{Card, CardsPlugin, EnablePovId, Spot, Travel, play_card, travel_start},
+    markers::{MarkersPlugin, Pulse, spawn_markers},
+};
+use super::{
+    felt::{Badge, Glow},
+    layout::{Place, Side, TableLayout},
+};
+use crate::{
+    assets::CardImages,
+    state::{AppState, GameSession},
+};
 
-/// The felt's colour in the middle of the table, and at its edges.
-struct Palette {
-    centre: [f32; 3],
-    edge: [f32; 3],
+/// The seat of the player in front of the screen.
+const POV: Seat = Seat::South;
+
+/// The game, and what the POV player saw of its last step.
+#[derive(Resource)]
+struct GameState {
+    session: Session<Tressette>,
+    /// The events of the last step that the POV player may receive.
+    last_events: Vec<Event>,
 }
 
-/// The palettes of each felt colour: a billiard green, a deep blue and a
-/// casino red.
-const GREEN: Palette = Palette {
-    centre: [0.16, 0.42, 0.25],
-    edge: [0.05, 0.18, 0.11],
-};
-const BLUE: Palette = Palette {
-    centre: [0.13, 0.27, 0.45],
-    edge: [0.04, 0.09, 0.18],
-};
-const RED: Palette = Palette {
-    centre: [0.45, 0.12, 0.14],
-    edge: [0.18, 0.04, 0.05],
-};
+impl GameState {
+    fn new() -> Self {
+        Self {
+            session: Session::new(Default::default()),
+            last_events: Vec::new(),
+        }
+    }
 
-/// Side of the vignette texture, which is stretched over the screen.
-const VIGNETTE_SIZE: u32 = 256;
-/// How the felt darkens from the middle out: above 1, it stays light longer
-/// and darkens towards the corners.
-const VIGNETTE_FALLOFF: f32 = 1.6;
-/// Side of the grain texture, which is tiled over the screen.
-const GRAIN_SIZE: u32 = 128;
-/// How much the grain darkens the felt, at most.
-const GRAIN_STRENGTH: f32 = 0.04;
+    /// Keeps the events of `update` that the POV player may receive.
+    fn record(&mut self, update: UpdateOf<Tressette>) {
+        self.last_events = update.events().for_seat(POV).cloned().collect();
+    }
 
-/// Depth of the felt's layers, below everything on the table, the grain over
-/// the vignette.
-const VIGNETTE_Z: f32 = -100.;
-const GRAIN_Z: f32 = -99.;
+    /// Returns the seat the game waits on, if any.
+    fn to_act(&self) -> Option<Seat> {
+        self.session.status().to_act().first().copied()
+    }
 
-/// Side of the glow texture, which is stretched around what glows.
-const GLOW_SIZE: u32 = 64;
-/// Share of the glow, across, that's solid, the rest fading out.
-const GLOW_SOLID: f32 = 0.5;
-/// Width of the glow's fading edge, in pixels of its texture.
-pub const GLOW_FADE: f32 = GLOW_SIZE as f32 * (1. - GLOW_SOLID) * 0.5;
+    /// Returns whether the game is over.
+    fn is_over(&self) -> bool {
+        matches!(self.session.status(), Status::Over(_))
+    }
 
-/// Side of the badge texture, which is scaled to the badge.
-const BADGE_SIZE: u32 = 64;
-/// Width of the badge's soft rim, in pixels of its texture, so its edge stays
-/// smooth when scaled.
-const BADGE_RIM: f32 = 1.5;
+    /// Returns the seat that took the trick completed by the last step, if
+    /// any.
+    fn trick_taker(&self) -> Option<Seat> {
+        self.last_events.iter().find_map(|event| match event {
+            Event::TrickTaken { trick } => Some(trick.taker()),
+            _ => None,
+        })
+    }
 
-/// Channels in a pixel of the generated textures: red, green, blue, alpha.
-const CHANNELS: usize = 4;
+    /// Returns the score of the game, if the last step ended a hand.
+    fn hand_score(&self) -> Option<PerTeam<u8>> {
+        self.last_events.iter().find_map(|event| match event {
+            Event::HandScored { score, .. } => Some(*score),
+            _ => None,
+        })
+    }
+}
 
-/// Odd constants the noise hash multiplies by and the shifts it mixes with,
-/// spreading bits so neighbouring pixels look unrelated.
-const NOISE_X: u32 = 0x27d4_eb2d;
-const NOISE_Y: u32 = 0x1656_67b1;
-const NOISE_MIX: u32 = 0x85eb_ca6b;
-const NOISE_SHIFTS: [u32; 2] = [15, 13];
+/// Returns the side of the screen `seat` sits at: the POV player at the
+/// bottom, then the others in play order, counter-clockwise.
+fn side(seat: Seat) -> Side {
+    match seat {
+        Seat::South => Side::Bottom,
+        Seat::East => Side::Right,
+        Seat::North => Side::Top,
+        Seat::West => Side::Left,
+    }
+}
 
-pub struct TablePlugin;
+const COLLECTION_DELAY: f32 = 2.;
+/// Seconds a bot "thinks" before playing.
+const BOT_PLAY_DELAY: f32 = 0.7;
 
-impl Plugin for TablePlugin {
+/// Colour of what shows whose turn it is.
+const TURN_COLOR: Color = Color::srgb(1., 0.84, 0.45);
+
+/// Colours of the POV player's team, and of the other one.
+pub const US_COLOR: Color = Color::srgb(0.55, 0.78, 1.);
+pub const THEM_COLOR: Color = Color::srgb(1., 0.6, 0.55);
+
+pub struct GameLogic;
+
+impl Plugin for GameLogic {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Glow>()
-            .init_resource::<Badge>()
-            .add_systems(Startup, spawn_felt)
+        app.add_plugins((CardsPlugin, MarkersPlugin))
+            .add_systems(OnEnter(AppState::InGame), init_scene)
+            .add_systems(OnExit(AppState::InGame), cancel_delayed)
+            .add_systems(OnExit(GameSession), end_game)
             .add_systems(
-                Update,
-                (
-                    size_felt.run_if(resource_changed::<TableLayout>),
-                    paint_felt.run_if(resource_changed::<TableLook>),
+                Last,
+                // Frames are only drawn on input, or while something here
+                // needs them: what moves, and what only gets on while frames
+                // are drawn.
+                redraw.run_if(
+                    any_with_component::<Travel>
+                        .or_else(any_with_component::<Pulse>)
+                        .or_else(any_with_component::<DelayedCommandQueue>),
                 ),
-            );
+            )
+            .add_observer(restart_game)
+            .init_resource::<SetupGameId>()
+            .init_resource::<NonPovPlayId>()
+            .init_resource::<HandleEffectId>()
+            .init_resource::<CollectCardsId>()
+            .init_resource::<DespawnAndContinueId>();
     }
 }
 
-/// A soft white halo, to tint and put behind something to make it stand out.
-#[derive(Resource)]
-pub struct Glow(pub Handle<Image>);
-
-impl FromWorld for Glow {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(glow_image()))
-    }
+/// Removes what a game kept, once it's over.
+fn end_game(mut commands: Commands) {
+    commands.remove_resource::<GameState>();
+    commands.remove_resource::<ShownScore>();
+    commands.remove_resource::<CardsBeingCollected>();
 }
 
-/// A white disc, to tint and put a number on.
-#[derive(Resource)]
-pub struct Badge(pub Handle<Image>);
-
-impl FromWorld for Badge {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(badge_image()))
-    }
-}
-
-/// A layer of the felt, covering the whole screen.
-#[derive(Component, Default, Clone)]
-struct Felt;
-
-/// The felt's layer with its colour.
-#[derive(Component, Default, Clone)]
-struct Vignette;
-
-/// Spawns the felt's layers. Its colour comes from the settings, painted by
-/// [`paint_felt`].
-fn spawn_felt(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let grain = images.add(grain_image());
-    commands.spawn_scene_list(bsn_list! {
-        Felt
-        Vignette
-        Sprite
-        Transform { translation: {Vec3::Z * VIGNETTE_Z} }
-        --
-        // Tiled over the screen.
-        Felt
-        Sprite {
-            image: grain,
-            image_mode: {SpriteImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: 1.,
-            }},
-        }
-        Transform { translation: {Vec3::Z * GRAIN_Z} }
-    });
-}
-
-/// Stretches the felt over the whole screen.
-fn size_felt(layout: Res<TableLayout>, mut layers: Query<&mut Sprite, With<Felt>>) {
-    for mut sprite in &mut layers {
-        sprite.custom_size = Some(layout.size);
-    }
-}
-
-/// Colours the felt, and what shows past it, in the chosen colour.
-fn paint_felt(
-    table_look: Res<TableLook>,
-    mut vignette: Single<&mut Sprite, With<Vignette>>,
-    mut images: ResMut<Assets<Image>>,
-    mut clear: ResMut<ClearColor>,
+/// System called at the beginning of every game, once its images are loaded,
+/// to set the table.
+fn init_scene(
+    mut commands: Commands,
+    images: Res<CardImages>,
+    glow: Res<Glow>,
+    badge: Res<Badge>,
+    setup_game_sys: Res<SetupGameId>,
 ) {
-    let palette = palette(table_look.felt);
-    vignette.image = images.add(vignette_image(&palette));
-    let [r, g, b] = palette.edge;
-    clear.0 = Color::srgb(r, g, b);
+    commands.insert_resource(GameState::new());
+    commands.insert_resource(ShownScore::default());
+    commands.insert_resource(CardsBeingCollected::default());
+
+    spawn_markers(&mut commands, &images, &glow, &badge);
+
+    // Call system to setup game.
+    commands.run_system(setup_game_sys.0);
 }
 
-/// Returns how the felt in `colour` looks in the middle of the table, to show
-/// it in a swatch.
-pub fn felt_swatch(colour: FeltColour) -> Color {
-    let [r, g, b] = palette(colour).centre;
-    Color::srgb(r, g, b)
-}
-
-/// Returns the palette of the felt in `colour`.
-fn palette(colour: FeltColour) -> Palette {
-    match colour {
-        FeltColour::Green => GREEN,
-        FeltColour::Blue => BLUE,
-        FeltColour::Red => RED,
+#[derive(Resource)]
+struct SetupGameId(SystemId);
+impl FromWorld for SetupGameId {
+    fn from_world(world: &mut World) -> Self {
+        let id = world.register_system(setup_game);
+        SetupGameId(id)
     }
 }
-
-/// Draws the felt's colour in `palette`: lighter in the middle, darker
-/// towards the edges.
-fn vignette_image(palette: &Palette) -> Image {
-    image(VIGNETTE_SIZE, |x, y| {
-        let uv = Vec2::new(x as f32, y as f32) / VIGNETTE_SIZE as f32 * 2. - 1.;
-        let vignette = (uv.length() / std::f32::consts::SQRT_2).powf(VIGNETTE_FALLOFF);
-        let [r, g, b] = std::array::from_fn(|channel| {
-            palette.centre[channel] + (palette.edge[channel] - palette.centre[channel]) * vignette
-        });
-        [r, g, b, 1.]
-    })
-}
-
-/// Draws the felt's grain: dark specks, mostly transparent.
-fn grain_image() -> Image {
-    image(GRAIN_SIZE, |x, y| {
-        [0., 0., 0., noise(x, y) * GRAIN_STRENGTH]
-    })
-}
-
-/// Draws a glow: a white rectangle whose edges fade out.
-fn glow_image() -> Image {
-    image(GLOW_SIZE, |x, y| {
-        let uv = (Vec2::new(x as f32, y as f32) + 0.5) / GLOW_SIZE as f32 * 2. - 1.;
-        // How far out of the solid middle, from 0 there to 1 at the edge.
-        let out = ((uv.abs() - GLOW_SOLID).max(Vec2::ZERO) / (1. - GLOW_SOLID))
-            .length()
-            .min(1.);
-        [1., 1., 1., 1. - out * out * (3. - 2. * out)]
-    })
-}
-
-/// Draws a badge: a white disc filling the image.
-fn badge_image() -> Image {
-    let radius = BADGE_SIZE as f32 * 0.5;
-    image(BADGE_SIZE, |x, y| {
-        let distance = (Vec2::new(x as f32, y as f32) + 0.5 - radius).length();
-        [1., 1., 1., ((radius - distance) / BADGE_RIM).clamp(0., 1.)]
-    })
-}
-
-/// Draws a square image of `size`, with the colour `pixel` gives each pixel.
-fn image(size: u32, pixel: impl Fn(u32, u32) -> [f32; CHANNELS]) -> Image {
-    let mut data = Vec::with_capacity((size * size) as usize * CHANNELS);
-    for y in 0..size {
-        for x in 0..size {
-            data.extend(pixel(x, y).map(|value| (value.clamp(0., 1.) * u8::MAX as f32) as u8));
+/// One shot system that gets called after initial setup is done and every
+/// time a new hand has to be dealt.
+fn setup_game(
+    mut commands: Commands,
+    mut game: ResMut<GameState>,
+    images: Res<CardImages>,
+    layout: Res<TableLayout>,
+    non_pov_play_id: Res<NonPovPlayId>,
+    enable_pov_id: Res<EnablePovId>,
+) {
+    if matches!(game.session.status(), Status::Chance) {
+        match game.session.resolve_chance(&mut rand::rng()) {
+            Ok(update) => game.record(update),
+            Err(e) => warn!("Couldn't deal: {e}"),
         }
     }
-    Image::new(
-        Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
+
+    // Only the POV player's cards are known: they come up into the hand from
+    // below the screen, while the markers show how many the others got.
+    for &card in game.session.observe(POV).hand() {
+        let start = Place::Marker(Side::Bottom);
+        let (at, size) = travel_start(&layout, start, card);
+        let transform = Transform::from_translation(at);
+        let face = images.face(card);
+        let card = Card(card);
+        let spot = Spot::Hand;
+        let travel = Travel::default().starting_at(start);
+        let scoped = DespawnOnExit(AppState::InGame);
+        commands.spawn_scene(bsn! {
+            card
+            spot
+            travel
+            scoped
+            transform
+            Sprite { image: {face}, custom_size: {Some(size)} }
+            // Sprites only get taps and clicks when they're pickable.
+            Pickable
+            on(play_card)
+        });
+    }
+
+    players_play(&game, &mut commands, &non_pov_play_id, &enable_pov_id);
 }
 
-/// Returns a value between 0 and 1 that looks random from pixel to pixel.
-fn noise(x: u32, y: u32) -> f32 {
-    let mut hash = x.wrapping_mul(NOISE_X) ^ y.wrapping_mul(NOISE_Y);
-    hash ^= hash >> NOISE_SHIFTS[0];
-    hash = hash.wrapping_mul(NOISE_MIX);
-    hash ^= hash >> NOISE_SHIFTS[1];
-    (hash & u16::MAX as u32) as f32 / u16::MAX as f32
+/// Moves and sizes a sprite, touching it only if that changes anything: a
+/// change makes Bevy redo its transforms and rendering data.
+fn put(transform: &mut Mut<Transform>, sprite: &mut Mut<Sprite>, at: Vec3, size: Vec2) {
+    if transform.translation != at {
+        transform.translation = at;
+    }
+    if sprite.custom_size != Some(size) {
+        sprite.custom_size = Some(size);
+    }
+}
+
+#[derive(Resource)]
+struct HandleEffectId(SystemId);
+impl FromWorld for HandleEffectId {
+    fn from_world(world: &mut World) -> Self {
+        let id = world.register_system(handle_effect);
+        HandleEffectId(id)
+    }
+}
+fn handle_effect(
+    non_pov_play_id: Res<NonPovPlayId>,
+    enable_pov_id: Res<EnablePovId>,
+    collect_cards_id: Res<CollectCardsId>,
+    mut commands: Commands,
+    game: Res<GameState>,
+    mut shown: ResMut<ShownScore>,
+) {
+    if game.trick_taker().is_none() {
+        players_play(&game, &mut commands, &non_pov_play_id, &enable_pov_id);
+        return;
+    }
+
+    commands
+        .delayed()
+        .secs(COLLECTION_DELAY)
+        .run_system(collect_cards_id.0);
+    if let Some(score) = game.hand_score() {
+        let us = POV.team();
+        let them = if us == Team::NorthSouth {
+            Team::EastWest
+        } else {
+            Team::NorthSouth
+        };
+        *shown = ShownScore {
+            us: score[us],
+            them: score[them],
+        };
+    }
+}
+
+#[derive(Resource)]
+struct CollectCardsId(SystemId);
+impl FromWorld for CollectCardsId {
+    fn from_world(world: &mut World) -> Self {
+        let id = world.register_system(collect_cards);
+        CollectCardsId(id)
+    }
+}
+
+/// Sends the cards of the trick to whoever took it.
+fn collect_cards(
+    cards: Query<(Entity, &Spot)>,
+    game: Res<GameState>,
+    despawn_and_continue_id: Res<DespawnAndContinueId>,
+    mut cards_being_collected: ResMut<CardsBeingCollected>,
+    mut commands: Commands,
+) {
+    if let Some(taker) = game.trick_taker() {
+        let mut count = 0;
+        for (card, spot) in &cards {
+            if matches!(spot, Spot::Trick(_)) {
+                commands.entity(card).insert((
+                    Spot::Taken(side(taker)),
+                    Travel::then(despawn_and_continue_id.0),
+                ));
+                count += 1;
+            }
+        }
+        cards_being_collected.0 = count;
+    }
+}
+
+#[derive(Resource, Default)]
+struct CardsBeingCollected(usize);
+
+#[derive(Resource)]
+struct DespawnAndContinueId(SystemId);
+impl FromWorld for DespawnAndContinueId {
+    fn from_world(world: &mut World) -> Self {
+        let id = world.register_system(despawn_and_continue);
+        DespawnAndContinueId(id)
+    }
+}
+fn despawn_and_continue(
+    cards: Query<(Entity, &Spot), Without<Travel>>,
+    non_pov_play_id: Res<NonPovPlayId>,
+    enable_pov_id: Res<EnablePovId>,
+    setup_game_id: Res<SetupGameId>,
+    game: Res<GameState>,
+    mut cards_being_collected: ResMut<CardsBeingCollected>,
+    mut commands: Commands,
+) {
+    // Decrement counter for the card that just arrived
+    if cards_being_collected.0 > 0 {
+        cards_being_collected.0 -= 1;
+    }
+
+    // If all cards have finished collecting
+    if cards_being_collected.0 == 0 {
+        for (card, spot) in &cards {
+            if matches!(spot, Spot::Taken(_)) {
+                commands.entity(card).despawn();
+            }
+        }
+
+        // Check what to do next based on the last step
+        if game.is_over() {
+            commands.trigger(GameOver);
+        } else if game.hand_score().is_some() {
+            commands.run_system(setup_game_id.0);
+        } else if game.trick_taker().is_some() {
+            players_play(&game, &mut commands, &non_pov_play_id, &enable_pov_id);
+        }
+    }
+}
+
+/// Triggered once the game is over.
+#[derive(Event)]
+pub struct GameOver;
+
+/// Trigger to start a new game once one is over.
+#[derive(Event)]
+pub struct RestartGame;
+
+fn restart_game(
+    _: On<RestartGame>,
+    setup_game_id: Res<SetupGameId>,
+    mut game: ResMut<GameState>,
+    mut shown: ResMut<ShownScore>,
+    card_query: Query<Entity, With<Card>>,
+    mut commands: Commands,
+) {
+    for card_entity in card_query.iter() {
+        commands.entity(card_entity).despawn();
+    }
+    // Reset game state
+    *game = GameState::new();
+    *shown = ShownScore::default();
+    // Restart game
+    commands.run_system(setup_game_id.0);
+}
+
+/// Drops what the game left to do later, like a bot's next play, so it
+/// doesn't happen in the menu.
+fn cancel_delayed(mut commands: Commands, mut queues: Query<(Entity, &mut DelayedCommandQueue)>) {
+    for (entity, mut queue) in &mut queues {
+        // Dropped on purpose, unlike commands someone forgot to apply.
+        queue.queue.silence_drop_warning();
+        commands.entity(entity).despawn();
+    }
+}
+
+/// One shot system that determines whether it's the POV player's turn or not
+/// and calls the correct system to handle the play operations.
+fn players_play(
+    game: &GameState,
+    commands: &mut Commands,
+    non_pov_play_id: &NonPovPlayId,
+    enable_pov_id: &EnablePovId,
+) {
+    match game.to_act() {
+        Some(POV) => commands.run_system(enable_pov_id.0),
+        Some(_) => commands
+            .delayed()
+            .secs(BOT_PLAY_DELAY)
+            .run_system(non_pov_play_id.0),
+        None => {}
+    }
+}
+
+#[derive(Resource)]
+struct NonPovPlayId(SystemId);
+impl FromWorld for NonPovPlayId {
+    fn from_world(world: &mut World) -> Self {
+        let id = world.register_system(non_pov_play);
+        NonPovPlayId(id)
+    }
+}
+
+/// One shot system called for non POV players: their card comes out of their
+/// marker into the trick.
+fn non_pov_play(
+    mut game: ResMut<GameState>,
+    mut commands: Commands,
+    handle_effect_id: Res<HandleEffectId>,
+    images: Res<CardImages>,
+    layout: Res<TableLayout>,
+) {
+    let Some(seat) = game.to_act() else {
+        return;
+    };
+    // A bot only knows what its seat may see.
+    let Some(card) = game.session.observe(seat).legal_cards().first().copied() else {
+        return;
+    };
+    match game.session.act(seat, Action::Play(card)) {
+        Ok(update) => {
+            game.record(update);
+            let start = Place::Marker(side(seat));
+            let (at, size) = travel_start(&layout, start, card);
+            let transform = Transform::from_translation(at);
+            let face = images.face(card);
+            let card = Card(card);
+            let spot = Spot::Trick(side(seat));
+            let travel = Travel::then(handle_effect_id.0).starting_at(start);
+            let scoped = DespawnOnExit(AppState::InGame);
+            commands.spawn_scene(bsn! {
+                card
+                spot
+                travel
+                scoped
+                transform
+                Sprite { image: {face}, custom_size: {Some(size)} }
+            });
+        }
+        Err(e) => {
+            warn!("AI invalid play: {e}");
+        }
+    }
+}
+
+/// The score to show: the POV player's team's, and the other team's.
+#[derive(Resource, Default)]
+pub struct ShownScore {
+    pub us: u8,
+    pub them: u8,
+}
+
+/// Asks for another frame.
+fn redraw(mut redraw: MessageWriter<RequestRedraw>) {
+    redraw.write(RequestRedraw);
 }
