@@ -227,3 +227,91 @@ pub(super) struct Pulse;
 /// The name under a marker.
 #[derive(Component, Default, Clone)]
 struct MarkerName;
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use shuftlib::tressette::PerSeat;
+
+    use super::{
+        super::test_utils::{Table, UPRIGHT, other_seat, update},
+        *,
+    };
+
+    /// Cases for properties, each of which starts an app.
+    const CASES: u32 = 32;
+
+    /// The count on the badge of `seat`, and whether its turn glow shows.
+    fn marker(table: &mut Table, seat: Seat) -> (String, bool) {
+        let world = table.app.world_mut();
+        let mut markers = world.query::<(Entity, &Marker)>();
+        let marker = markers
+            .iter(world)
+            .find(|(_, marker)| marker.0 == seat)
+            .map(|(entity, _)| entity)
+            .expect("every other player has a marker");
+        let mut parts = vec![marker];
+        let mut children = world.query::<&Children>();
+        let mut count = String::new();
+        let mut glowing = false;
+        while let Some(part) = parts.pop() {
+            if let Ok(below) = children.get(world, part) {
+                parts.extend(below.iter());
+            }
+            if world.get::<MarkerCount>(part).is_some() {
+                count = world
+                    .get::<Text2d>(part)
+                    .map_or_else(String::new, |text| text.0.clone());
+            }
+            if world.get::<TurnGlow>(part).is_some() {
+                glowing = world.get::<Visibility>(part) != Some(&Visibility::Hidden);
+            }
+        }
+        (count, glowing)
+    }
+
+    #[test]
+    fn markers_follow_the_screen_when_it_changes() {
+        let mut table = Table::new();
+        table.tell([update(Vec::new())]);
+
+        table.resize(UPRIGHT);
+        table.settle();
+
+        let places: Vec<(Seat, Vec2)> = table
+            .app
+            .world_mut()
+            .query::<(&Marker, &Transform)>()
+            .iter(table.app.world())
+            .map(|(marker, at)| (marker.0, at.translation.truncate()))
+            .collect();
+        assert_eq!(places.len(), Seat::ALL.len() - 1);
+        for (seat, at) in places {
+            assert_eq!(at, table.place(Place::Marker(side(seat))));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+        #[test]
+        fn markers_show_who_holds_what_and_whose_turn_it_is(
+            sizes in prop::array::uniform4(0..=10usize),
+            to_act in prop::option::of(other_seat()),
+        ) {
+            let mut table = Table::new();
+            let hand_sizes = PerSeat::from_fn(|seat| sizes[seat as usize]);
+            let mut told = update(Vec::new());
+            told.now.hand_sizes = hand_sizes;
+            told.now.to_act = to_act;
+
+            table.tell([told]);
+            table.settle();
+
+            for seat in Seat::ALL.into_iter().filter(|&seat| seat != POV) {
+                let expected = (hand_sizes[seat].to_string(), to_act == Some(seat));
+                prop_assert_eq!(marker(&mut table, seat), expected);
+            }
+        }
+    }
+}

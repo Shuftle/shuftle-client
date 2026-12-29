@@ -300,3 +300,79 @@ fn fit_playable_glows(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::{
+        super::test_utils::{Table, cards, deal, deck},
+        *,
+    };
+
+    /// Cases for properties, each of which starts an app.
+    const CASES: u32 = 32;
+
+    fn is_greyed(table: &mut Table, card: TressetteCard) -> bool {
+        let entity = table.entity(card).expect("the card is on the table");
+        let sprite = table.app.world().get::<Sprite>(entity);
+        sprite.is_some_and(|sprite| sprite.color != Color::WHITE)
+    }
+
+    fn glows(table: &mut Table, card: TressetteCard) -> usize {
+        let entity = table.entity(card).expect("the card is on the table");
+        let children = table.app.world().get::<Children>(entity);
+        children.map_or(0, |children| {
+            children
+                .iter()
+                .filter(|&child| table.app.world().get::<PlayableGlow>(child).is_some())
+                .count()
+        })
+    }
+
+    #[test]
+    fn a_tap_picks_a_playable_card_once() {
+        let mut table = Table::new();
+        let deck = deck();
+        let (playable, other) = (deck[0], deck[1]);
+        table.tell([deal(&[playable, other], &[playable])]);
+        table.settle();
+
+        table.tap(other);
+        assert_eq!(table.picked(), []);
+        table.tap(playable);
+        assert_eq!(table.picked(), [playable]);
+        table.tap(playable);
+        assert_eq!(table.picked(), []);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+        #[test]
+        fn on_the_players_turn_only_playable_cards_stand_out(
+            (hand, playable) in cards(1..=10).prop_flat_map(|hand| {
+                let count = hand.len();
+                (Just(hand.clone()), prop::sample::subsequence(hand, 1..=count))
+            }),
+        ) {
+            let mut table = Table::new();
+
+            table.tell([deal(&hand, &playable)]);
+            table.settle();
+
+            for &card in &hand {
+                let can_play = playable.contains(&card);
+                prop_assert_eq!(is_greyed(&mut table, card), !can_play);
+                prop_assert_eq!(glows(&mut table, card), usize::from(can_play));
+            }
+
+            // Once a card is picked, none does until the next turn.
+            table.tap(playable[0]);
+            for &card in &hand {
+                prop_assert!(!is_greyed(&mut table, card));
+                prop_assert_eq!(glows(&mut table, card), 0);
+            }
+        }
+    }
+}

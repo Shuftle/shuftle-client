@@ -213,3 +213,14 @@ fn progress(images: &CardImages, asset_server: &AssetServer) -> Option<AppState>
     }
     loaded.then_some(AppState::InGame)
 }
+
+#[cfg(test)]
+impl CardImages {
+    /// Cards with no pictures, for tests that don't draw.
+    pub(crate) fn blank() -> Self {
+        Self {
+            faces: vec![vec![Handle::default(); ItalianRank::ALL.len()]; Suit::ALL.len()],
+            back: Handle::default(),
+        }
+    }
+}

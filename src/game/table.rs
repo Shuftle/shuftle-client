@@ -3,6 +3,8 @@
 
 mod cards;
 mod markers;
+#[cfg(test)]
+mod test_utils;
 
 use std::collections::VecDeque;
 
@@ -410,4 +412,250 @@ pub struct ShownScore {
 /// Asks for another frame.
 fn redraw(mut redraw: MessageWriter<RequestRedraw>) {
     redraw.write(RequestRedraw);
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use shuftlib::tressette::PerTeam;
+
+    use super::{
+        test_utils::{Table, UPRIGHT, cards, deal, deck, other_seat, played, update},
+        *,
+    };
+
+    /// Frames shorter than the pause before another player's card.
+    const WITHIN_THE_PAUSE: usize = 5;
+    /// Frames between a pause and a travel followed by a pause.
+    const WITHIN_THE_TRAVEL_AND_PAUSE: usize = 8;
+    /// Cases for properties, each of which starts an app.
+    const CASES: u32 = 32;
+
+    /// `seat` plays `card`, which completes the trick and then does `more`.
+    fn last_of_trick(seat: Seat, card: TressetteCard, more: Vec<TableEvent>) -> TableUpdate {
+        let mut events = vec![
+            TableEvent::Played { seat, card },
+            TableEvent::TrickTaken { taker: seat },
+        ];
+        events.extend(more);
+        update(events)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+        #[test]
+        fn dealt_cards_land_sorted_in_the_hand(hand in cards(1..=10)) {
+            let mut table = Table::new();
+
+            table.tell([deal(&hand, &[])]);
+            table.settle();
+
+            let mut sorted = hand.clone();
+            sorted.sort();
+            for (index, card) in sorted.into_iter().enumerate() {
+                let slot = table.place(Place::Hand { index, count: hand.len() });
+                prop_assert_eq!(table.position(card), Some(slot));
+            }
+        }
+
+        #[test]
+        fn another_players_card_reaches_the_trick_after_a_pause(
+            seat in other_seat(),
+            two in cards(2),
+        ) {
+            let mut table = Table::new();
+
+            table.tell([deal(&two[..1], &[]), played(seat, two[1])]);
+            table.pass(WITHIN_THE_PAUSE);
+            prop_assert_eq!(table.position(two[1]), None);
+            table.settle();
+
+            let trick = table.place(Place::Trick(side(seat)));
+            prop_assert_eq!(table.position(two[1]), Some(trick));
+        }
+
+        #[test]
+        fn the_score_is_shown_once_a_hand_ends(north_south: u8, east_west: u8) {
+            let mut table = Table::new();
+            let score = PerTeam::from_fn(|team| match team {
+                Team::NorthSouth => north_south,
+                Team::EastWest => east_west,
+            });
+
+            table.tell([last_of_trick(
+                Seat::East,
+                deck()[0],
+                vec![TableEvent::HandScored { score }],
+            )]);
+            table.settle();
+
+            let shown = table.app.world().resource::<ShownScore>();
+            prop_assert_eq!((shown.us, shown.them), (north_south, east_west));
+        }
+    }
+
+    #[test]
+    fn the_players_card_goes_to_the_trick_once_it_is_confirmed() {
+        let mut table = Table::new();
+        let (other, card) = (deck()[0], deck()[1]);
+        table.tell([deal(&[other, card], &[card])]);
+        table.settle();
+        let in_hand = table.position(card);
+
+        table.tap(card);
+        table.settle();
+        assert_eq!(table.position(card), in_hand);
+
+        table.tell([played(POV, card)]);
+        table.settle();
+        assert_eq!(
+            table.position(card),
+            Some(table.place(Place::Trick(Side::Bottom)))
+        );
+    }
+
+    #[test]
+    fn a_card_is_shown_once_the_one_before_it_has_arrived() {
+        let mut table = Table::new();
+        let deck = deck();
+        table.tell([
+            deal(&deck[..1], &[]),
+            played(Seat::East, deck[1]),
+            played(Seat::North, deck[2]),
+        ]);
+        table.pass_until(|table| table.position(deck[1]).is_some());
+
+        // Longer than the pause alone, shorter than the travel and the pause.
+        table.pass(WITHIN_THE_TRAVEL_AND_PAUSE);
+
+        assert_eq!(table.position(deck[2]), None);
+    }
+
+    #[test]
+    fn cards_follow_the_screen_when_it_changes() {
+        let mut table = Table::new();
+        let card = deck()[0];
+        table.tell([deal(&[card], &[])]);
+        table.settle();
+
+        table.resize(UPRIGHT);
+        table.settle();
+
+        let slot = table.place(Place::Hand { index: 0, count: 1 });
+        assert_eq!(table.position(card), Some(slot));
+        let size = table.size(Place::Hand { index: 0, count: 1 });
+        assert_eq!(table.card_size(card), Some(size));
+    }
+
+    #[test]
+    fn the_players_card_is_shown_without_a_pause() {
+        let mut table = Table::new();
+        let card = deck()[0];
+
+        table.tell([deal(&[card], &[]), played(POV, card)]);
+        table.pass(WITHIN_THE_PAUSE);
+
+        let trick = table.place(Place::Trick(Side::Bottom));
+        assert_eq!(table.position(card), Some(trick));
+    }
+
+    #[test]
+    fn a_finished_trick_is_collected() {
+        let mut table = Table::new();
+        let deck = deck();
+        let (mine, kept) = (deck[0], deck[1]);
+
+        table.tell([
+            deal(&[mine, kept], &[]),
+            played(Seat::East, deck[2]),
+            played(Seat::North, deck[3]),
+            played(Seat::West, deck[4]),
+            last_of_trick(POV, mine, Vec::new()),
+        ]);
+        table.settle();
+
+        assert_eq!(table.cards_on_table(), 1);
+        assert!(table.entity(kept).is_some());
+        assert_eq!(table.games_over(), 0);
+    }
+
+    #[test]
+    fn the_game_ends_after_the_last_trick_is_collected() {
+        let mut table = Table::new();
+
+        table.tell([last_of_trick(
+            Seat::East,
+            deck()[0],
+            vec![TableEvent::GameOver],
+        )]);
+        table.pass(WITHIN_THE_PAUSE);
+        assert_eq!(table.games_over(), 0);
+        table.settle();
+
+        assert_eq!(table.games_over(), 1);
+        assert_eq!(table.cards_on_table(), 0);
+    }
+
+    #[test]
+    fn a_new_game_starts_from_an_empty_table() {
+        let mut table = Table::new();
+        let deck = deck();
+        let score = PerTeam::from_fn(|_| 1);
+        table.tell([
+            deal(&deck[..2], &[]),
+            last_of_trick(Seat::East, deck[2], vec![TableEvent::HandScored { score }]),
+        ]);
+        table.settle();
+
+        table.app.world_mut().trigger(RestartGame);
+        table.pass(1);
+
+        assert_eq!(table.cards_on_table(), 0);
+        let shown = table.app.world().resource::<ShownScore>();
+        assert_eq!((shown.us, shown.them), (0, 0));
+        table.tell([deal(&deck[..2], &[])]);
+        table.settle();
+        assert_eq!(table.cards_on_table(), 2);
+    }
+
+    #[test]
+    fn leaving_a_game_leaves_nothing_behind() {
+        let mut table = Table::new();
+        let deck = deck();
+        table.tell([deal(&deck[..1], &[]), played(Seat::East, deck[1])]);
+        table.pass(3);
+
+        table.go_to(AppState::Menu);
+        assert_eq!(table.cards_on_table(), 0);
+        table.go_to(AppState::InGame);
+        table.tell([deal(&deck[..1], &[]), played(Seat::East, deck[1])]);
+        table.pass(WITHIN_THE_PAUSE);
+
+        // What the left game was waiting to show doesn't hurry the new one.
+        assert_eq!(table.position(deck[1]), None);
+    }
+
+    #[test]
+    fn frames_are_asked_for_while_a_card_moves() {
+        let mut table = Table::new();
+        table.settle();
+        let asked = |table: &mut Table| {
+            let messages = table
+                .app
+                .world_mut()
+                .resource_mut::<Messages<RequestRedraw>>()
+                .drain()
+                .count();
+            messages > 0
+        };
+        asked(&mut table);
+        table.pass(1);
+        assert!(!asked(&mut table));
+
+        table.tell([deal(&deck()[..1], &[])]);
+        table.pass(1);
+
+        assert!(asked(&mut table));
+    }
 }
