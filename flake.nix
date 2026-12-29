@@ -37,7 +37,7 @@
       in
       with pkgs;
       {
-        devShells.default = mkShell rec {
+        devShells.default = mkShell (rec {
           nativeBuildInputs = [
             pkg-config
             # The art in assets/.
@@ -49,7 +49,7 @@
             gradle
             jdk21_headless
             secretspec
-          ];
+          ] ++ lib.optionals stdenv.hostPlatform.isLinux [ mold ];
           buildInputs = [
               bacon
               cargo-edit
@@ -71,7 +71,9 @@
           JAVA_HOME = jdk21_headless.home;
           # Gradle downloads its own aapt2, which can't run on NixOS: use the SDK's.
           GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidHome}/build-tools/${androidBuildTools}/aapt2";
-        };
+        } // lib.optionalAttrs stdenv.hostPlatform.isLinux {
+          "CARGO_TARGET_${stdenv.hostPlatform.rust.cargoEnvVarTarget}_RUSTFLAGS" = "-C link-arg=-fuse-ld=mold";
+        });
       }
     );
 }
