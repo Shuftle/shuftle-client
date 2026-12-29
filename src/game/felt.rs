@@ -68,9 +68,9 @@ const NOISE_Y: u32 = 0x1656_67b1;
 const NOISE_MIX: u32 = 0x85eb_ca6b;
 const NOISE_SHIFTS: [u32; 2] = [15, 13];
 
-pub struct TablePlugin;
+pub struct FeltPlugin;
 
-impl Plugin for TablePlugin {
+impl Plugin for FeltPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Glow>()
             .init_resource::<Badge>()

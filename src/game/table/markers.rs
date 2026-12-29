@@ -4,12 +4,13 @@
 use bevy::{ecs::schedule::common_conditions::any_with_component, prelude::*};
 use shuftlib::tressette::Seat;
 
-use super::{GameState, POV, THEM_COLOR, TURN_COLOR, US_COLOR, put, side};
+use super::{THEM_COLOR, TURN_COLOR, US_COLOR, put, side};
 use crate::{
     assets::CardImages,
     game::{
         felt::{Badge, Glow},
         layout::{Place, TableLayout},
+        messages::{POV, TableNow, TableSystems},
     },
     state::AppState,
 };
@@ -46,16 +47,17 @@ impl Plugin for MarkersPlugin {
             Update,
             (
                 place_markers.run_if(
-                    resource_exists_and_changed::<GameState>
+                    resource_exists_and_changed::<TableNow>
                         .or_else(resource_changed::<TableLayout>),
                 ),
                 show_turn.run_if(
                     any_with_component::<Pulse>
-                        .or_else(resource_exists_and_changed::<GameState>)
+                        .or_else(resource_exists_and_changed::<TableNow>)
                         .or_else(resource_changed::<TableLayout>),
                 ),
             )
-                .run_if(in_state(AppState::InGame)),
+                .run_if(in_state(AppState::InGame))
+                .after(TableSystems::Show),
         );
     }
 }
@@ -109,13 +111,13 @@ pub(super) fn spawn_markers(
 /// play. The POV player's turn shows in the glow around their playable cards.
 fn show_turn(
     layout: Res<TableLayout>,
-    game: Res<GameState>,
+    now: Res<TableNow>,
     time: Res<Time>,
     markers: Query<(&Marker, &Children)>,
     mut glows: Query<(&mut Sprite, &mut Visibility), With<TurnGlow>>,
     mut commands: Commands,
 ) {
-    let to_act = game.to_act();
+    let to_act = now.to_act;
     for (marker, children) in &markers {
         for &child in children {
             let Ok((mut sprite, mut visibility)) = glows.get_mut(child) else {
@@ -143,7 +145,7 @@ fn show_turn(
 
 fn place_markers(
     layout: Res<TableLayout>,
-    game: Res<GameState>,
+    now: Res<TableNow>,
     mut markers: Query<(&Marker, &Children, &mut Transform, &mut Sprite)>,
     mut badges: Query<
         (&Children, &mut Transform, &mut Sprite),
@@ -155,7 +157,6 @@ fn place_markers(
         (With<MarkerName>, Without<Marker>, Without<MarkerBadge>),
     >,
 ) {
-    let view = game.session.observe(POV);
     for (marker, children, mut transform, mut sprite) in &mut markers {
         let place = Place::Marker(side(marker.0));
         let size = layout.card_size(place);
@@ -166,7 +167,7 @@ fn place_markers(
             size,
         );
 
-        let count = view.hand_sizes()[marker.0].to_string();
+        let count = now.hand_sizes[marker.0].to_string();
         for &child in children {
             if let Ok((badge_children, mut badge_transform, mut badge_sprite)) =
                 badges.get_mut(child)

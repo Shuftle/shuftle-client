@@ -1,18 +1,19 @@
 //! The cards on the table: where they are, how they move, and playing them.
 
 use bevy::{
-    ecs::{schedule::common_conditions::any_with_component, system::SystemId},
+    ecs::schedule::common_conditions::any_with_component,
     prelude::*,
     sprite::{BorderRect, TextureSlicer},
     transform::TransformSystems,
 };
-use shuftlib::tressette::{Action, TressetteCard};
+use shuftlib::tressette::TressetteCard;
 
-use super::{GameState, HandleEffectId, POV, TURN_COLOR, put};
+use super::{TURN_COLOR, put};
 use crate::{
     game::{
         felt::{GLOW_FADE, Glow},
         layout::{Place, Side, TableLayout},
+        messages::{PlayCard, TableNow},
     },
     state::AppState,
 };
@@ -58,54 +59,36 @@ impl Plugin for CardsPlugin {
                 .run_if(any_with_component::<PlayableGlow>),
         )
         .add_observer(glow_playable)
-        .add_observer(unglow_playable)
-        .init_resource::<EnablePovId>();
+        .add_observer(unglow_playable);
     }
 }
 
 /// This is called when the POV player taps or clicks one of their cards: if
-/// it's their turn and the card can be played, it's played.
+/// the card can be played, it's picked.
 pub(super) fn play_card(
     click: On<PointerClick>,
-    mut game: ResMut<GameState>,
     playable: Query<&Card, With<Playable>>,
     mut hand: Query<(Entity, &Spot, &mut Sprite)>,
-    handle_effect_id: Res<HandleEffectId>,
+    mut plays: MessageWriter<PlayCard>,
     mut commands: Commands,
 ) {
-    // The game itself says whose turn it is right away, even for a second
-    // tap in the same frame.
-    if game.to_act() != Some(POV) {
-        return;
-    }
-    let clicked = click.entity;
-    let Ok(card) = playable.get(clicked) else {
+    let Ok(card) = playable.get(click.entity) else {
         return;
     };
-    match game.session.act(POV, Action::Play(card.0)) {
-        Ok(update) => {
-            game.record(update);
-            commands
-                .entity(clicked)
-                .insert((Spot::Trick(Side::Bottom), Travel::then(handle_effect_id.0)));
-            // Until it's their turn again, the hand looks neither playable nor
-            // dimmed.
-            for (entity, spot, mut sprite) in &mut hand {
-                if *spot == Spot::Hand {
-                    commands.entity(entity).remove::<Playable>();
-                    sprite.color = Color::WHITE;
-                }
-            }
-        }
-        Err(e) => {
-            warn!("Invalid play: {e}");
+    plays.write(PlayCard(card.0));
+    // Until it's their turn again, the hand looks neither playable nor dimmed,
+    // and a second tap does nothing.
+    for (entity, spot, mut sprite) in &mut hand {
+        if *spot == Spot::Hand {
+            commands.entity(entity).remove::<Playable>();
+            sprite.color = Color::WHITE;
         }
     }
 }
 
 /// Puts every card where the layout wants its spot, moving it there if it's
-/// travelling. Runs every frame, so cards follow the layout as the window is
-/// resized or the phone rotated.
+/// travelling. Runs while a card travels, and when the layout changes, so cards
+/// follow it as the window is resized or the phone rotated.
 fn place_cards(
     layout: Res<TableLayout>,
     time: Res<Time>,
@@ -173,9 +156,7 @@ fn place_cards(
         if progress >= 1. {
             put(&mut transform, &mut sprite, target, size);
             commands.entity(entity).remove::<Travel>();
-            if let Some(system_id) = travel.on_arrival {
-                commands.run_system(system_id);
-            }
+            commands.trigger(Arrived { entity });
         }
     }
 }
@@ -192,27 +173,16 @@ pub(super) fn travel_start(
     )
 }
 
-#[derive(Resource)]
-pub(super) struct EnablePovId(pub(super) SystemId);
-impl FromWorld for EnablePovId {
-    fn from_world(world: &mut World) -> Self {
-        let id = world.register_system(enable_pov);
-        EnablePovId(id)
-    }
-}
-
-fn enable_pov(
-    game: Res<GameState>,
+pub(super) fn enable_pov(
+    now: Res<TableNow>,
     mut commands: Commands,
     mut query: Query<(Entity, &Card, &Spot, &mut Sprite)>,
 ) {
-    let view = game.session.observe(POV);
-    let playable = view.legal_cards();
     for (entity, card, spot, mut sprite) in query.iter_mut() {
         if *spot != Spot::Hand {
             continue;
         }
-        if playable.contains(&card.0) {
+        if now.playable.contains(&card.0) {
             commands.entity(entity).insert(Playable);
             sprite.color = Color::WHITE;
         } else {
@@ -246,18 +216,15 @@ pub(super) struct Travel {
     /// when it has no `start`.
     from: Option<(Vec3, Vec2)>,
     elapsed: f32,
-    /// Run when the card gets there.
-    on_arrival: Option<SystemId>,
+}
+
+/// A travelling card got to its spot.
+#[derive(EntityEvent)]
+pub(super) struct Arrived {
+    pub entity: Entity,
 }
 
 impl Travel {
-    pub(super) fn then(on_arrival: SystemId) -> Self {
-        Self {
-            on_arrival: Some(on_arrival),
-            ..default()
-        }
-    }
-
     /// Sets off from `start`, wherever the layout has it while the card
     /// travels: the window may not have its real size yet when the card is
     /// spawned.
