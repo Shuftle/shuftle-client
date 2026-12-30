@@ -1,245 +1,661 @@
-//! The felt the game is played on.
+//! A game at the table: shows the updates of a game one at a time, at a pace
+//! the player can follow.
+
+mod cards;
+mod markers;
+#[cfg(test)]
+mod test_utils;
+
+use std::collections::VecDeque;
 
 use bevy::{
-    asset::RenderAssetUsages,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    ecs::schedule::common_conditions::any_with_component, prelude::*, time::DelayedCommandQueue,
+    window::RequestRedraw,
+};
+use shuftlib::tressette::{Seat, Team, TressetteCard};
+
+use self::{
+    cards::{Arrived, Card, CardsPlugin, Spot, Travel, enable_pov, play_card, travel_start},
+    markers::{MarkersPlugin, Pulse, spawn_markers},
+};
+use super::{
+    felt::{Badge, Glow},
+    layout::{Place, Side, TableLayout},
+    messages::{POV, PlayCard, RestartGame, TableEvent, TableNow, TableSystems, TableUpdate},
+};
+use crate::{
+    assets::CardImages,
+    state::{AppState, GameSession},
 };
 
-use super::layout::TableLayout;
-use crate::settings::{FeltColour, TableLook};
-
-/// The felt's colour in the middle of the table, and at its edges.
-struct Palette {
-    centre: [f32; 3],
-    edge: [f32; 3],
+/// The updates still to show, and the one on the table.
+#[derive(Resource, Default)]
+struct Playback {
+    waiting: VecDeque<TableUpdate>,
+    /// What happened in the update on the table.
+    events: Vec<TableEvent>,
+    /// Whether an update is being shown, so the next one has to wait.
+    busy: bool,
 }
 
-/// The palettes of each felt colour: a billiard green, a deep blue and a
-/// casino red.
-const GREEN: Palette = Palette {
-    centre: [0.16, 0.42, 0.25],
-    edge: [0.05, 0.18, 0.11],
-};
-const BLUE: Palette = Palette {
-    centre: [0.13, 0.27, 0.45],
-    edge: [0.04, 0.09, 0.18],
-};
-const RED: Palette = Palette {
-    centre: [0.45, 0.12, 0.14],
-    edge: [0.18, 0.04, 0.05],
-};
+impl Playback {
+    /// Returns the seat that took the trick completed by the update on the
+    /// table, if any.
+    fn trick_taker(&self) -> Option<Seat> {
+        self.events.iter().find_map(|event| match event {
+            TableEvent::TrickTaken { taker } => Some(*taker),
+            _ => None,
+        })
+    }
 
-/// Side of the vignette texture, which is stretched over the screen.
-const VIGNETTE_SIZE: u32 = 256;
-/// How the felt darkens from the middle out: above 1, it stays light longer
-/// and darkens towards the corners.
-const VIGNETTE_FALLOFF: f32 = 1.6;
-/// Side of the grain texture, which is tiled over the screen.
-const GRAIN_SIZE: u32 = 128;
-/// How much the grain darkens the felt, at most.
-const GRAIN_STRENGTH: f32 = 0.04;
+    /// Returns whether the update on the table ended the game.
+    fn is_over(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, TableEvent::GameOver))
+    }
 
-/// Depth of the felt's layers, below everything on the table, the grain over
-/// the vignette.
-const VIGNETTE_Z: f32 = -100.;
-const GRAIN_Z: f32 = -99.;
+    /// Returns whether the next update starts with another player's card.
+    fn next_is_another_play(&self) -> bool {
+        self.waiting.front().is_some_and(|update| {
+            update
+                .events
+                .iter()
+                .any(|event| matches!(event, TableEvent::Played { seat, .. } if *seat != POV))
+        })
+    }
+}
 
-/// Side of the glow texture, which is stretched around what glows.
-const GLOW_SIZE: u32 = 64;
-/// Share of the glow, across, that's solid, the rest fading out.
-const GLOW_SOLID: f32 = 0.5;
-/// Width of the glow's fading edge, in pixels of its texture.
-pub const GLOW_FADE: f32 = GLOW_SIZE as f32 * (1. - GLOW_SOLID) * 0.5;
+/// Returns the side of the screen `seat` sits at: the POV player at the
+/// bottom, then the others in play order, counter-clockwise.
+fn side(seat: Seat) -> Side {
+    match seat {
+        Seat::South => Side::Bottom,
+        Seat::East => Side::Right,
+        Seat::North => Side::Top,
+        Seat::West => Side::Left,
+    }
+}
 
-/// Side of the badge texture, which is scaled to the badge.
-const BADGE_SIZE: u32 = 64;
-/// Width of the badge's soft rim, in pixels of its texture, so its edge stays
-/// smooth when scaled.
-const BADGE_RIM: f32 = 1.5;
+const COLLECTION_DELAY: f32 = 2.;
+/// Seconds before another player's card is shown.
+const PLAY_DELAY: f32 = 0.7;
 
-/// Channels in a pixel of the generated textures: red, green, blue, alpha.
-const CHANNELS: usize = 4;
+/// Colour of what shows whose turn it is.
+const TURN_COLOR: Color = Color::srgb(1., 0.84, 0.45);
 
-/// Odd constants the noise hash multiplies by and the shifts it mixes with,
-/// spreading bits so neighbouring pixels look unrelated.
-const NOISE_X: u32 = 0x27d4_eb2d;
-const NOISE_Y: u32 = 0x1656_67b1;
-const NOISE_MIX: u32 = 0x85eb_ca6b;
-const NOISE_SHIFTS: [u32; 2] = [15, 13];
+/// Colours of the POV player's team, and of the other one.
+pub const US_COLOR: Color = Color::srgb(0.55, 0.78, 1.);
+pub const THEM_COLOR: Color = Color::srgb(1., 0.6, 0.55);
 
 pub struct TablePlugin;
 
 impl Plugin for TablePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Glow>()
-            .init_resource::<Badge>()
-            .add_systems(Startup, spawn_felt)
+        app.add_plugins((CardsPlugin, MarkersPlugin))
+            // What the table and a game's source say to each other.
+            .add_message::<TableUpdate>()
+            .add_message::<PlayCard>()
+            .configure_sets(Update, TableSystems::Source.before(TableSystems::Show))
+            .add_systems(OnEnter(AppState::InGame), init_scene)
+            .add_systems(OnExit(AppState::InGame), cancel_delayed)
+            .add_systems(OnExit(GameSession), end_game)
             .add_systems(
                 Update,
-                (
-                    size_felt.run_if(resource_changed::<TableLayout>),
-                    paint_felt.run_if(resource_changed::<TableLook>),
+                receive_updates
+                    .run_if(in_state(AppState::InGame).and_then(on_message::<TableUpdate>))
+                    .in_set(TableSystems::Show),
+            )
+            .add_systems(
+                Last,
+                // Frames are only drawn on input, or while something here
+                // needs them: what moves, and what only gets on while frames
+                // are drawn.
+                redraw.run_if(
+                    any_with_component::<Travel>
+                        .or_else(any_with_component::<Pulse>)
+                        .or_else(any_with_component::<DelayedCommandQueue>),
                 ),
-            );
+            )
+            .add_observer(card_arrived)
+            .add_observer(restart_game);
     }
 }
 
-/// A soft white halo, to tint and put behind something to make it stand out.
-#[derive(Resource)]
-pub struct Glow(pub Handle<Image>);
+/// Removes what a game kept, once it's over.
+fn end_game(mut commands: Commands) {
+    commands.remove_resource::<Playback>();
+    commands.remove_resource::<TableNow>();
+    commands.remove_resource::<ShownScore>();
+    commands.remove_resource::<CardsBeingCollected>();
+}
 
-impl FromWorld for Glow {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(glow_image()))
+/// System called at the beginning of every game, once its images are loaded,
+/// to set the table.
+fn init_scene(mut commands: Commands, images: Res<CardImages>, glow: Res<Glow>, badge: Res<Badge>) {
+    commands.insert_resource(Playback::default());
+    commands.insert_resource(TableNow::default());
+    commands.insert_resource(ShownScore::default());
+    commands.insert_resource(CardsBeingCollected::default());
+
+    spawn_markers(&mut commands, &images, &glow, &badge);
+}
+
+/// Queues the updates that came in, and starts showing them if the table is
+/// idle.
+fn receive_updates(
+    mut updates: MessageReader<TableUpdate>,
+    mut playback: ResMut<Playback>,
+    mut commands: Commands,
+) {
+    playback.waiting.extend(updates.read().cloned());
+    if !playback.busy {
+        playback.busy = true;
+        commands.run_system_cached(show_next);
     }
 }
 
-/// A white disc, to tint and put a number on.
-#[derive(Resource)]
-pub struct Badge(pub Handle<Image>);
-
-impl FromWorld for Badge {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(badge_image()))
-    }
-}
-
-/// A layer of the felt, covering the whole screen.
-#[derive(Component, Default, Clone)]
-struct Felt;
-
-/// The felt's layer with its colour.
-#[derive(Component, Default, Clone)]
-struct Vignette;
-
-/// Spawns the felt's layers. Its colour comes from the settings, painted by
-/// [`paint_felt`].
-fn spawn_felt(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let grain = images.add(grain_image());
-    commands.spawn_scene_list(bsn_list! {
-        Felt
-        Vignette
-        Sprite
-        Transform { translation: {Vec3::Z * VIGNETTE_Z} }
-        --
-        // Tiled over the screen.
-        Felt
-        Sprite {
-            image: grain,
-            image_mode: {SpriteImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: 1.,
-            }},
+/// Puts the next update on the table, if there's one.
+fn show_next(
+    mut commands: Commands,
+    mut playback: ResMut<Playback>,
+    mut now: ResMut<TableNow>,
+    cards: Query<(Entity, &Card, &Spot)>,
+    images: Res<CardImages>,
+    layout: Res<TableLayout>,
+) {
+    let Some(update) = playback.waiting.pop_front() else {
+        playback.busy = false;
+        return;
+    };
+    *now = update.now;
+    playback.events = update.events;
+    // A played card has to get to the trick before the table goes on.
+    let mut card_moving = false;
+    let mut dealt = false;
+    for event in &playback.events {
+        match event {
+            TableEvent::Dealt { hand } => {
+                deal(&mut commands, hand, &images, &layout);
+                dealt = true;
+            }
+            &TableEvent::Played { seat, card } if seat == POV => {
+                if let Some((entity, ..)) = cards
+                    .iter()
+                    .find(|(_, held, spot)| held.0 == card && **spot == Spot::Hand)
+                {
+                    commands
+                        .entity(entity)
+                        .insert((Spot::Trick(side(seat)), Travel::default()));
+                    card_moving = true;
+                }
+            }
+            &TableEvent::Played { seat, card } => {
+                play_from_marker(&mut commands, seat, card, &images, &layout);
+                card_moving = true;
+            }
+            TableEvent::TrickTaken { .. }
+            | TableEvent::HandScored { .. }
+            | TableEvent::GameOver => {}
         }
-        Transform { translation: {Vec3::Z * GRAIN_Z} }
+    }
+    if dealt {
+        commands.run_system_cached(finish_update);
+    } else if !card_moving {
+        commands.run_system_cached(handle_effect);
+    }
+}
+
+/// Only the POV player's cards are known: they come up into the hand from
+/// below the screen, while the markers show how many the others got.
+fn deal(
+    commands: &mut Commands,
+    hand: &[TressetteCard],
+    images: &CardImages,
+    layout: &TableLayout,
+) {
+    for &card in hand {
+        let start = Place::Marker(Side::Bottom);
+        let (at, size) = travel_start(layout, start, card);
+        let transform = Transform::from_translation(at);
+        let face = images.face(card);
+        let card = Card(card);
+        let spot = Spot::Hand;
+        let travel = Travel::default().starting_at(start);
+        let scoped = DespawnOnExit(AppState::InGame);
+        commands.spawn_scene(bsn! {
+            card
+            spot
+            travel
+            scoped
+            transform
+            Sprite { image: {face}, custom_size: {Some(size)} }
+            // Sprites only get taps and clicks when they're pickable.
+            Pickable
+            on(play_card)
+        });
+    }
+}
+
+/// Another player's card comes out of their marker into the trick.
+fn play_from_marker(
+    commands: &mut Commands,
+    seat: Seat,
+    card: TressetteCard,
+    images: &CardImages,
+    layout: &TableLayout,
+) {
+    let start = Place::Marker(side(seat));
+    let (at, size) = travel_start(layout, start, card);
+    let transform = Transform::from_translation(at);
+    let face = images.face(card);
+    let card = Card(card);
+    let spot = Spot::Trick(side(seat));
+    let travel = Travel::default().starting_at(start);
+    let scoped = DespawnOnExit(AppState::InGame);
+    commands.spawn_scene(bsn! {
+        card
+        spot
+        travel
+        scoped
+        transform
+        Sprite { image: {face}, custom_size: {Some(size)} }
     });
 }
 
-/// Stretches the felt over the whole screen.
-fn size_felt(layout: Res<TableLayout>, mut layers: Query<&mut Sprite, With<Felt>>) {
-    for mut sprite in &mut layers {
-        sprite.custom_size = Some(layout.size);
+/// Once an update is fully shown: lets the player play if it's their turn, and
+/// moves on to the next one.
+fn finish_update(playback: Res<Playback>, now: Res<TableNow>, mut commands: Commands) {
+    if now.to_act == Some(POV) {
+        commands.run_system_cached(enable_pov);
+    }
+    if playback.next_is_another_play() {
+        commands
+            .delayed()
+            .secs(PLAY_DELAY)
+            .run_system_cached(show_next);
+    } else {
+        commands.run_system_cached(show_next);
     }
 }
 
-/// Colours the felt, and what shows past it, in the chosen colour.
-fn paint_felt(
-    table_look: Res<TableLook>,
-    mut vignette: Single<&mut Sprite, With<Vignette>>,
-    mut images: ResMut<Assets<Image>>,
-    mut clear: ResMut<ClearColor>,
+/// Goes on once a card is where it was going: a played card in the trick, or a
+/// collected one with whoever took it. A card arriving in the hand changes
+/// nothing.
+fn card_arrived(
+    arrived: On<Arrived>,
+    cards: Query<(Entity, &Spot)>,
+    playback: Res<Playback>,
+    mut cards_being_collected: ResMut<CardsBeingCollected>,
+    mut commands: Commands,
 ) {
-    let palette = palette(table_look.felt);
-    vignette.image = images.add(vignette_image(&palette));
-    let [r, g, b] = palette.edge;
-    clear.0 = Color::srgb(r, g, b);
-}
-
-/// Returns how the felt in `colour` looks in the middle of the table, to show
-/// it in a swatch.
-pub fn felt_swatch(colour: FeltColour) -> Color {
-    let [r, g, b] = palette(colour).centre;
-    Color::srgb(r, g, b)
-}
-
-/// Returns the palette of the felt in `colour`.
-fn palette(colour: FeltColour) -> Palette {
-    match colour {
-        FeltColour::Green => GREEN,
-        FeltColour::Blue => BLUE,
-        FeltColour::Red => RED,
+    match cards.get(arrived.entity) {
+        Ok((_, Spot::Trick(_))) => commands.run_system_cached(handle_effect),
+        Ok((_, Spot::Taken(_))) => {
+            cards_being_collected.0 = cards_being_collected.0.saturating_sub(1);
+            if cards_being_collected.0 > 0 {
+                return;
+            }
+            for (card, spot) in &cards {
+                if matches!(spot, Spot::Taken(_)) {
+                    commands.entity(card).despawn();
+                }
+            }
+            if playback.is_over() {
+                commands.trigger(GameOver);
+            } else {
+                commands.run_system_cached(finish_update);
+            }
+        }
+        Ok((_, Spot::Hand)) | Err(_) => {}
     }
 }
 
-/// Draws the felt's colour in `palette`: lighter in the middle, darker
-/// towards the edges.
-fn vignette_image(palette: &Palette) -> Image {
-    image(VIGNETTE_SIZE, |x, y| {
-        let uv = Vec2::new(x as f32, y as f32) / VIGNETTE_SIZE as f32 * 2. - 1.;
-        let vignette = (uv.length() / std::f32::consts::SQRT_2).powf(VIGNETTE_FALLOFF);
-        let [r, g, b] = std::array::from_fn(|channel| {
-            palette.centre[channel] + (palette.edge[channel] - palette.centre[channel]) * vignette
-        });
-        [r, g, b, 1.]
-    })
-}
+/// Runs once the update's card, if any, is on the table.
+fn handle_effect(playback: Res<Playback>, mut commands: Commands, mut shown: ResMut<ShownScore>) {
+    if playback.trick_taker().is_none() {
+        commands.run_system_cached(finish_update);
+        return;
+    }
 
-/// Draws the felt's grain: dark specks, mostly transparent.
-fn grain_image() -> Image {
-    image(GRAIN_SIZE, |x, y| {
-        [0., 0., 0., noise(x, y) * GRAIN_STRENGTH]
-    })
-}
-
-/// Draws a glow: a white rectangle whose edges fade out.
-fn glow_image() -> Image {
-    image(GLOW_SIZE, |x, y| {
-        let uv = (Vec2::new(x as f32, y as f32) + 0.5) / GLOW_SIZE as f32 * 2. - 1.;
-        // How far out of the solid middle, from 0 there to 1 at the edge.
-        let out = ((uv.abs() - GLOW_SOLID).max(Vec2::ZERO) / (1. - GLOW_SOLID))
-            .length()
-            .min(1.);
-        [1., 1., 1., 1. - out * out * (3. - 2. * out)]
-    })
-}
-
-/// Draws a badge: a white disc filling the image.
-fn badge_image() -> Image {
-    let radius = BADGE_SIZE as f32 * 0.5;
-    image(BADGE_SIZE, |x, y| {
-        let distance = (Vec2::new(x as f32, y as f32) + 0.5 - radius).length();
-        [1., 1., 1., ((radius - distance) / BADGE_RIM).clamp(0., 1.)]
-    })
-}
-
-/// Draws a square image of `size`, with the colour `pixel` gives each pixel.
-fn image(size: u32, pixel: impl Fn(u32, u32) -> [f32; CHANNELS]) -> Image {
-    let mut data = Vec::with_capacity((size * size) as usize * CHANNELS);
-    for y in 0..size {
-        for x in 0..size {
-            data.extend(pixel(x, y).map(|value| (value.clamp(0., 1.) * u8::MAX as f32) as u8));
+    commands
+        .delayed()
+        .secs(COLLECTION_DELAY)
+        .run_system_cached(collect_cards);
+    for event in &playback.events {
+        if let TableEvent::HandScored { score } = event {
+            let us = POV.team();
+            let them = if us == Team::NorthSouth {
+                Team::EastWest
+            } else {
+                Team::NorthSouth
+            };
+            *shown = ShownScore {
+                us: score[us],
+                them: score[them],
+            };
         }
     }
-    Image::new(
-        Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
 }
 
-/// Returns a value between 0 and 1 that looks random from pixel to pixel.
-fn noise(x: u32, y: u32) -> f32 {
-    let mut hash = x.wrapping_mul(NOISE_X) ^ y.wrapping_mul(NOISE_Y);
-    hash ^= hash >> NOISE_SHIFTS[0];
-    hash = hash.wrapping_mul(NOISE_MIX);
-    hash ^= hash >> NOISE_SHIFTS[1];
-    (hash & u16::MAX as u32) as f32 / u16::MAX as f32
+/// Moves and sizes a sprite, touching it only if that changes anything: a
+/// change makes Bevy redo its transforms and rendering data.
+fn put(transform: &mut Mut<Transform>, sprite: &mut Mut<Sprite>, at: Vec3, size: Vec2) {
+    if transform.translation != at {
+        transform.translation = at;
+    }
+    if sprite.custom_size != Some(size) {
+        sprite.custom_size = Some(size);
+    }
+}
+
+/// Sends the cards of the trick to whoever took it.
+fn collect_cards(
+    cards: Query<(Entity, &Spot)>,
+    playback: Res<Playback>,
+    mut cards_being_collected: ResMut<CardsBeingCollected>,
+    mut commands: Commands,
+) {
+    if let Some(taker) = playback.trick_taker() {
+        let mut count = 0;
+        for (card, spot) in &cards {
+            if matches!(spot, Spot::Trick(_)) {
+                commands
+                    .entity(card)
+                    .insert((Spot::Taken(side(taker)), Travel::default()));
+                count += 1;
+            }
+        }
+        cards_being_collected.0 = count;
+    }
+}
+
+#[derive(Resource, Default)]
+struct CardsBeingCollected(usize);
+
+/// Triggered once the game is over.
+#[derive(Event)]
+pub struct GameOver;
+
+/// Clears the table for the new game.
+fn restart_game(
+    _: On<RestartGame>,
+    mut playback: ResMut<Playback>,
+    mut shown: ResMut<ShownScore>,
+    card_query: Query<Entity, With<Card>>,
+    mut commands: Commands,
+) {
+    for card_entity in card_query.iter() {
+        commands.entity(card_entity).despawn();
+    }
+    *playback = Playback::default();
+    *shown = ShownScore::default();
+}
+
+/// Drops what the game left to do later, like showing the next card, so it
+/// doesn't happen in the menu.
+fn cancel_delayed(mut commands: Commands, mut queues: Query<(Entity, &mut DelayedCommandQueue)>) {
+    for (entity, mut queue) in &mut queues {
+        // Dropped on purpose, unlike commands someone forgot to apply.
+        queue.queue.silence_drop_warning();
+        commands.entity(entity).despawn();
+    }
+}
+
+/// The score to show: the POV player's team's, and the other team's.
+#[derive(Resource, Default)]
+pub struct ShownScore {
+    pub us: u8,
+    pub them: u8,
+}
+
+/// Asks for another frame.
+fn redraw(mut redraw: MessageWriter<RequestRedraw>) {
+    redraw.write(RequestRedraw);
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use shuftlib::tressette::PerTeam;
+
+    use super::{
+        test_utils::{Table, UPRIGHT, cards, deal, deck, other_seat, played, update},
+        *,
+    };
+
+    /// Frames shorter than the pause before another player's card.
+    const WITHIN_THE_PAUSE: usize = 5;
+    /// Frames between a pause and a travel followed by a pause.
+    const WITHIN_THE_TRAVEL_AND_PAUSE: usize = 8;
+    /// Cases for properties, each of which starts an app.
+    const CASES: u32 = 32;
+
+    /// `seat` plays `card`, which completes the trick and then does `more`.
+    fn last_of_trick(seat: Seat, card: TressetteCard, more: Vec<TableEvent>) -> TableUpdate {
+        let mut events = vec![
+            TableEvent::Played { seat, card },
+            TableEvent::TrickTaken { taker: seat },
+        ];
+        events.extend(more);
+        update(events)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+        #[test]
+        fn dealt_cards_land_sorted_in_the_hand(hand in cards(1..=10)) {
+            let mut table = Table::new();
+
+            table.tell([deal(&hand, &[])]);
+            table.settle();
+
+            let mut sorted = hand.clone();
+            sorted.sort();
+            for (index, card) in sorted.into_iter().enumerate() {
+                let slot = table.place(Place::Hand { index, count: hand.len() });
+                prop_assert_eq!(table.position(card), Some(slot));
+            }
+        }
+
+        #[test]
+        fn another_players_card_reaches_the_trick_after_a_pause(
+            seat in other_seat(),
+            two in cards(2),
+        ) {
+            let mut table = Table::new();
+
+            table.tell([deal(&two[..1], &[]), played(seat, two[1])]);
+            table.pass(WITHIN_THE_PAUSE);
+            prop_assert_eq!(table.position(two[1]), None);
+            table.settle();
+
+            let trick = table.place(Place::Trick(side(seat)));
+            prop_assert_eq!(table.position(two[1]), Some(trick));
+        }
+
+        #[test]
+        fn the_score_is_shown_once_a_hand_ends(north_south: u8, east_west: u8) {
+            let mut table = Table::new();
+            let score = PerTeam::from_fn(|team| match team {
+                Team::NorthSouth => north_south,
+                Team::EastWest => east_west,
+            });
+
+            table.tell([last_of_trick(
+                Seat::East,
+                deck()[0],
+                vec![TableEvent::HandScored { score }],
+            )]);
+            table.settle();
+
+            let shown = table.app.world().resource::<ShownScore>();
+            prop_assert_eq!((shown.us, shown.them), (north_south, east_west));
+        }
+    }
+
+    #[test]
+    fn the_players_card_goes_to_the_trick_once_it_is_confirmed() {
+        let mut table = Table::new();
+        let (other, card) = (deck()[0], deck()[1]);
+        table.tell([deal(&[other, card], &[card])]);
+        table.settle();
+        let in_hand = table.position(card);
+
+        table.tap(card);
+        table.settle();
+        assert_eq!(table.position(card), in_hand);
+
+        table.tell([played(POV, card)]);
+        table.settle();
+        assert_eq!(
+            table.position(card),
+            Some(table.place(Place::Trick(Side::Bottom)))
+        );
+    }
+
+    #[test]
+    fn a_card_is_shown_once_the_one_before_it_has_arrived() {
+        let mut table = Table::new();
+        let deck = deck();
+        table.tell([
+            deal(&deck[..1], &[]),
+            played(Seat::East, deck[1]),
+            played(Seat::North, deck[2]),
+        ]);
+        table.pass_until(|table| table.position(deck[1]).is_some());
+
+        // Longer than the pause alone, shorter than the travel and the pause.
+        table.pass(WITHIN_THE_TRAVEL_AND_PAUSE);
+
+        assert_eq!(table.position(deck[2]), None);
+    }
+
+    #[test]
+    fn cards_follow_the_screen_when_it_changes() {
+        let mut table = Table::new();
+        let card = deck()[0];
+        table.tell([deal(&[card], &[])]);
+        table.settle();
+
+        table.resize(UPRIGHT);
+        table.settle();
+
+        let slot = table.place(Place::Hand { index: 0, count: 1 });
+        assert_eq!(table.position(card), Some(slot));
+        let size = table.size(Place::Hand { index: 0, count: 1 });
+        assert_eq!(table.card_size(card), Some(size));
+    }
+
+    #[test]
+    fn the_players_card_is_shown_without_a_pause() {
+        let mut table = Table::new();
+        let card = deck()[0];
+
+        table.tell([deal(&[card], &[]), played(POV, card)]);
+        table.pass(WITHIN_THE_PAUSE);
+
+        let trick = table.place(Place::Trick(Side::Bottom));
+        assert_eq!(table.position(card), Some(trick));
+    }
+
+    #[test]
+    fn a_finished_trick_is_collected() {
+        let mut table = Table::new();
+        let deck = deck();
+        let (mine, kept) = (deck[0], deck[1]);
+
+        table.tell([
+            deal(&[mine, kept], &[]),
+            played(Seat::East, deck[2]),
+            played(Seat::North, deck[3]),
+            played(Seat::West, deck[4]),
+            last_of_trick(POV, mine, Vec::new()),
+        ]);
+        table.settle();
+
+        assert_eq!(table.cards_on_table(), 1);
+        assert!(table.entity(kept).is_some());
+        assert_eq!(table.games_over(), 0);
+    }
+
+    #[test]
+    fn the_game_ends_after_the_last_trick_is_collected() {
+        let mut table = Table::new();
+
+        table.tell([last_of_trick(
+            Seat::East,
+            deck()[0],
+            vec![TableEvent::GameOver],
+        )]);
+        table.pass(WITHIN_THE_PAUSE);
+        assert_eq!(table.games_over(), 0);
+        table.settle();
+
+        assert_eq!(table.games_over(), 1);
+        assert_eq!(table.cards_on_table(), 0);
+    }
+
+    #[test]
+    fn a_new_game_starts_from_an_empty_table() {
+        let mut table = Table::new();
+        let deck = deck();
+        let score = PerTeam::from_fn(|_| 1);
+        table.tell([
+            deal(&deck[..2], &[]),
+            last_of_trick(Seat::East, deck[2], vec![TableEvent::HandScored { score }]),
+        ]);
+        table.settle();
+
+        table.app.world_mut().trigger(RestartGame);
+        table.pass(1);
+
+        assert_eq!(table.cards_on_table(), 0);
+        let shown = table.app.world().resource::<ShownScore>();
+        assert_eq!((shown.us, shown.them), (0, 0));
+        table.tell([deal(&deck[..2], &[])]);
+        table.settle();
+        assert_eq!(table.cards_on_table(), 2);
+    }
+
+    #[test]
+    fn leaving_a_game_leaves_nothing_behind() {
+        let mut table = Table::new();
+        let deck = deck();
+        table.tell([deal(&deck[..1], &[]), played(Seat::East, deck[1])]);
+        table.pass(3);
+
+        table.go_to(AppState::Menu);
+        assert_eq!(table.cards_on_table(), 0);
+        table.go_to(AppState::InGame);
+        table.tell([deal(&deck[..1], &[]), played(Seat::East, deck[1])]);
+        table.pass(WITHIN_THE_PAUSE);
+
+        // What the left game was waiting to show doesn't hurry the new one.
+        assert_eq!(table.position(deck[1]), None);
+    }
+
+    #[test]
+    fn frames_are_asked_for_while_a_card_moves() {
+        let mut table = Table::new();
+        table.settle();
+        let asked = |table: &mut Table| {
+            let messages = table
+                .app
+                .world_mut()
+                .resource_mut::<Messages<RequestRedraw>>()
+                .drain()
+                .count();
+            messages > 0
+        };
+        asked(&mut table);
+        table.pass(1);
+        assert!(!asked(&mut table));
+
+        table.tell([deal(&deck()[..1], &[])]);
+        table.pass(1);
+
+        assert!(asked(&mut table));
+    }
 }

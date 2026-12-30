@@ -7,7 +7,7 @@ use crate::{
     assets::{
         BACK_FILE, ITALIAN_BACKS, ITALIAN_BACKS_DIR, ITALIAN_DECKS, ITALIAN_DECKS_DIR, italian_face,
     },
-    game::table::felt_swatch,
+    game::felt::felt_swatch,
     settings::{BackId, CardLook, DeckId, FeltColour, TableLook},
     state::Screen,
     ui::{

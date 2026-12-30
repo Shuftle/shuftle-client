@@ -15,7 +15,7 @@ use bevy::{
     winit::{UpdateMode, WinitSettings},
 };
 use camera::CameraPlugin;
-use game::{layout::LayoutPlugin, logic::GameLogic, table::TablePlugin};
+use game::{bots::BotsPlugin, felt::FeltPlugin, layout::LayoutPlugin, table::TablePlugin};
 use settings::{APP_NAME, SavingPlugin};
 use state::StatePlugin;
 use ui::{hud::HudPlugin, screens::MenuPlugin};
@@ -65,8 +65,9 @@ pub fn app(window: Window) -> App {
         LayoutPlugin,
         MenuPlugin,
         LoadingPlugin,
+        FeltPlugin,
         TablePlugin,
-        GameLogic,
+        BotsPlugin,
         HudPlugin,
         CameraPlugin,
     ))
