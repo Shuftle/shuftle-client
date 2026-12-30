@@ -132,8 +132,8 @@ pub struct ChoiceOption<T> {
     pub image: String,
 }
 
-/// A row of choices: `label` above a tile per option, all the same size and
-/// centred, with the one whose value is `chosen` checked. Picking one triggers
+/// A row of choices: `label` above a tile per option, all sharing the row's
+/// width equally, with the one whose value is `chosen` checked. Picking one triggers
 /// `ValueChange<Entity>` on the row, with the tile's entity, whose [`Choice`]
 /// holds the value.
 pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static>(
@@ -152,7 +152,6 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
         Node {
             width: FULL,
             flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
             row_gap: px(ITEM_GAP),
         }
         Children [
@@ -160,10 +159,7 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
             --
             Node {
                 width: FULL,
-                justify_content: JustifyContent::Center,
-                flex_wrap: FlexWrap::Wrap,
-                column_gap: px(ITEM_GAP),
-                row_gap: px(ITEM_GAP),
+                column_gap: px(CHOICE_GAP),
             }
             RadioGroup
             Children [ {options} ]
@@ -183,11 +179,13 @@ fn choice(name: &str, image: String) -> impl Scene {
         RadioButton
         Hovered
         Node {
-            width: px(CHOICE_WIDTH),
+            flex_grow: 1.,
+            flex_basis: px(0),
+            min_width: px(0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             row_gap: px(CHOICE_GAP),
-            padding: {UiRect::all(px(CHOICE_PADDING))},
+            padding: {UiRect::axes(px(CHOICE_PADDING.x), px(CHOICE_PADDING.y))},
             border: {UiRect::all(px(CHOICE_BORDER))},
             border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
         }
@@ -203,6 +201,7 @@ fn choice(name: &str, image: String) -> impl Scene {
             ignore
             --
             @body(name)
+            TextFont { font_size: FontSize::Px(FONT_CHOICE) }
             // Taps land on the option, not its name.
             ignore
         ]

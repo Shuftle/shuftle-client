@@ -52,6 +52,8 @@ pub const FONT_ARROW: f32 = 34.;
 pub const FONT_BUTTON: f32 = 21.;
 pub const FONT_BODY: f32 = 18.;
 pub const FONT_SMALL: f32 = 14.;
+/// The name of an option in a row of choices.
+pub const FONT_CHOICE: f32 = 16.;
 /// The score in the bar over the table.
 pub const FONT_SCORE: f32 = 24.;
 /// Height of a line in paragraphs, relative to the font size: looser than
@@ -85,13 +87,12 @@ pub const BUTTON_HEIGHT: f32 = 56.;
 pub const BORDER: f32 = 1.;
 /// Width of the edge of an option in a row of choices.
 pub const CHOICE_BORDER: f32 = 2.;
-/// Width of every option in a row of choices.
-pub const CHOICE_WIDTH: f32 = 140.;
 /// Space inside an option, around its preview and name, and between them.
-pub const CHOICE_PADDING: f32 = 10.;
+pub const CHOICE_PADDING: Vec2 = Vec2::new(4., 12.);
+/// Space between options, and between an option's preview and name.
 pub const CHOICE_GAP: f32 = 8.;
 /// An option's preview: a small card, in the cards' shape.
-pub const PREVIEW_WIDTH: f32 = 72.;
+pub const PREVIEW_WIDTH: f32 = 48.;
 pub const PREVIEW_HEIGHT: f32 = PREVIEW_WIDTH * CARD_HEIGHT as f32 / CARD_WIDTH as f32;
 /// Corner roundness of a preview, like a card's.
 pub const PREVIEW_RADIUS: f32 = 4.;
@@ -136,6 +137,15 @@ pub const TILE_MIN_WIDTH: f32 = 150.;
 pub const TILE_HEIGHT: f32 = 212.;
 pub const TILE_RADIUS: f32 = 20.;
 pub const TILE_PADDING: Vec2 = Vec2::new(8., 16.);
+
+/// The width of a card shown in the rules.
+pub const RULES_CARD_WIDTH: f32 = 56.;
+
+/// The narrowest a link button sharing a row gets.
+pub const LINK_MIN_WIDTH: f32 = 240.;
+
+/// The width of the logo above the game's name.
+pub const LOGO_WIDTH: f32 = 150.;
 
 /// All of the parent's width or height.
 pub const FULL: Val = Val::Percent(100.);

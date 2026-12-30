@@ -2,6 +2,7 @@
 //! a game loads.
 
 mod about;
+mod brand;
 mod fan;
 mod game_page;
 mod games;
@@ -19,6 +20,7 @@ use bevy::{
     ui_widgets::{Activate, radio_self_update},
 };
 
+use self::brand::BrandPlugin;
 use super::widgets;
 use crate::{
     catalog::Game,
@@ -30,12 +32,10 @@ pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(BrandPlugin);
         for game in Game::ALL {
             app.add_systems(OnEnter(Screen::Game(game)), game_page::spawn(game));
-            app.add_systems(
-                OnEnter(Screen::Rules(game)),
-                (move || rules::scene(game)).spawn(),
-            );
+            app.add_systems(OnEnter(Screen::Rules(game)), rules::spawn(game));
         }
         app.add_systems(OnEnter(Screen::Main), main_menu::scene.spawn())
             .add_systems(OnEnter(Screen::Games), games::spawn)
