@@ -81,10 +81,10 @@ pub fn button_label(text: &str, color: Color) -> impl Scene {
 }
 
 /// The sign on an icon button. Taps land on the button, not on it.
-pub fn icon_label(sign: &str, size: f32) -> impl Scene {
+pub fn icon_label(sign: &str) -> impl Scene {
     let ignore = Pickable::IGNORE;
     bsn! {
-        @styled(sign, SANS, FontWeight::BOLD, size, TEXT)
+        @styled(sign, SANS, FontWeight::BOLD, FONT_ARROW, TEXT)
         ignore
     }
 }

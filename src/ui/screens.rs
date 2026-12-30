@@ -2,6 +2,8 @@
 //! a game loads.
 
 mod about;
+mod fan;
+mod game_page;
 mod games;
 mod loading;
 mod main_menu;
@@ -29,13 +31,14 @@ pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         for game in Game::ALL {
+            app.add_systems(OnEnter(Screen::Game(game)), game_page::spawn(game));
             app.add_systems(
                 OnEnter(Screen::Rules(game)),
                 (move || rules::scene(game)).spawn(),
             );
         }
         app.add_systems(OnEnter(Screen::Main), main_menu::scene.spawn())
-            .add_systems(OnEnter(Screen::Games), games::scene.spawn())
+            .add_systems(OnEnter(Screen::Games), games::spawn)
             .add_systems(OnEnter(Screen::Settings), settings::spawn)
             .add_systems(OnEnter(Screen::About), about::scene.spawn())
             .add_systems(OnEnter(AppState::Loading), loading::scene.spawn())

@@ -16,6 +16,20 @@ impl Game {
         }
     }
 
+    /// How many play it.
+    pub fn players(self) -> &'static str {
+        match self {
+            Game::Tressette => "4 players",
+        }
+    }
+
+    /// Who plays it and to what, in a line.
+    pub fn summary(self) -> &'static str {
+        match self {
+            Game::Tressette => "4 players, 2 teams, first to 31",
+        }
+    }
+
     /// How the game is played, in paragraphs.
     pub fn rules(self) -> &'static str {
         match self {

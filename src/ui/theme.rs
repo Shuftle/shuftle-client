@@ -47,7 +47,6 @@ pub const SCRIM: Color = Color::srgba(0.012, 0.047, 0.031, 0.55);
 pub const FONT_TITLE: f32 = 56.;
 pub const FONT_HEADING: f32 = 28.;
 pub const FONT_SECTION: f32 = 22.;
-pub const FONT_ICON: f32 = 22.;
 /// The back arrow, a thin sign that needs a bigger size to be seen.
 pub const FONT_ARROW: f32 = 34.;
 pub const FONT_BUTTON: f32 = 21.;
@@ -105,6 +104,38 @@ pub const SCROLLBAR_MIN_THUMB: f32 = 32.;
 /// Its thumb: faint light glass, brighter while hovered or dragged.
 pub const THUMB: Color = Color::srgba(1., 1., 1., 0.25);
 pub const THUMB_ACTIVE: Color = Color::srgba(1., 1., 1., 0.5);
+
+/// The shape of a fan of cards: their width, how far those at the ends tuck
+/// towards the middle and drop below it, and how much they lean, in degrees.
+#[derive(Clone, Copy)]
+pub struct Fan {
+    pub width: f32,
+    pub overlap: f32,
+    pub drop: f32,
+    pub tilt: f32,
+}
+
+/// The fan on a game's page.
+pub const PAGE_FAN: Fan = Fan {
+    width: 76.,
+    overlap: 25.,
+    drop: 8.,
+    tilt: 13.,
+};
+/// The fan on a game's tile.
+pub const TILE_FAN: Fan = Fan {
+    width: 60.,
+    overlap: 10.,
+    drop: 0.,
+    tilt: 9.,
+};
+
+/// A game's tile: the narrowest it gets, its height, corners and the space
+/// around what's in it.
+pub const TILE_MIN_WIDTH: f32 = 150.;
+pub const TILE_HEIGHT: f32 = 212.;
+pub const TILE_RADIUS: f32 = 20.;
+pub const TILE_PADDING: Vec2 = Vec2::new(8., 16.);
 
 /// All of the parent's width or height.
 pub const FULL: Val = Val::Percent(100.);

@@ -28,8 +28,24 @@ pub enum ButtonLook {
     Muted,
     /// Solid gold, for the main action of a screen.
     Gold,
-    /// Only its sign, for the way back in the bar at the top.
+    /// Only its text, for the way back and for links.
     Bare,
+}
+
+/// An underlined line of text that can be tapped, for an action on the side.
+pub fn link_button(label: &str) -> impl Scene {
+    let ignore = Pickable::IGNORE;
+    bsn! {
+        @button(ButtonLook::Bare, BUTTON_PADDING, BUTTON_RADIUS)
+        Node { min_height: px(MIN_TAP) }
+        Children [
+            @body(label)
+            TextColor(TEXT_DIM)
+            Underline
+            // Taps land on the button, not its label.
+            ignore
+        ]
+    }
 }
 
 /// A button, as wide as its column allows, for any action but the main one.
@@ -51,6 +67,20 @@ fn wide_button(label: &str, look: ButtonLook) -> impl Scene {
             min_height: px(BUTTON_HEIGHT),
         }
         Children [ @button_label(label, label_color(look)) ]
+    }
+}
+
+/// A tall button with `content` in a column, spread over its height, as wide
+/// as its column.
+pub fn tile_button(content: impl SceneList) -> impl Scene {
+    bsn! {
+        @button(ButtonLook::Muted, TILE_PADDING, TILE_RADIUS)
+        Node {
+            height: px(TILE_HEIGHT),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceBetween,
+        }
+        Children [ {content} ]
     }
 }
 
@@ -77,8 +107,8 @@ fn button(look: ButtonLook, padding: Vec2, radius: f32) -> impl Scene {
     }
 }
 
-/// The shadow that lifts a button or option off the felt.
-fn soft_shadow() -> BoxShadow {
+/// The shadow that lifts a button, option or card off the felt.
+pub fn soft_shadow() -> BoxShadow {
     BoxShadow::new(SHADOW, px(0), px(SHADOW_OFFSET), px(0), px(SHADOW_BLUR))
 }
 
@@ -342,26 +372,17 @@ pub fn app_bar(content: impl SceneList) -> impl Scene {
     }
 }
 
-/// The arrow back to the screen above.
-pub fn back_arrow() -> impl Scene {
-    round_button("←", FONT_ARROW, ButtonLook::Bare)
-}
-
-/// A round button showing a single sign, as big as Android's minimum touch
+/// The arrow back to the screen above, as big as Android's minimum touch
 /// target.
-pub fn icon_button(sign: &str) -> impl Scene {
-    round_button(sign, FONT_ICON, ButtonLook::Muted)
-}
-
-fn round_button(sign: &str, size: f32, look: ButtonLook) -> impl Scene {
+pub fn back_arrow() -> impl Scene {
     bsn! {
-        @button(look, Vec2::ZERO, MIN_TAP * 0.5)
+        @button(ButtonLook::Bare, Vec2::ZERO, MIN_TAP * 0.5)
         Node {
             width: px(MIN_TAP),
             height: px(MIN_TAP),
             flex_shrink: 0.,
         }
-        Children [ @icon_label(sign, size) ]
+        Children [ @icon_label("←") ]
     }
 }
 

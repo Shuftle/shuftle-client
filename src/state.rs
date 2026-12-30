@@ -26,6 +26,8 @@ pub enum Screen {
     Main,
     /// The list of games to pick from.
     Games,
+    /// A game's page, from which it's played.
+    Game(Game),
     /// How a game is played.
     Rules(Game),
     Settings,
@@ -48,7 +50,8 @@ impl Screen {
         match self {
             Screen::Main => None,
             Screen::Games | Screen::Settings | Screen::About => Some(Screen::Main),
-            Screen::Rules(_) => Some(Screen::Games),
+            Screen::Game(_) => Some(Screen::Games),
+            Screen::Rules(game) => Some(Screen::Game(game)),
         }
     }
 }
