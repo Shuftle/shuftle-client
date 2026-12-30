@@ -10,11 +10,12 @@ use bevy::{
 };
 
 use super::{
+    text::{heading, regular},
     theme::{
-        BAR, BUTTON_RADIUS, DIALOG_MAX_WIDTH, DIALOG_PADDING, FONT_BODY, FONT_HEADING, FULL,
-        GUTTER, ITEM_GAP, SCRIM, TEXT,
+        BUTTON_RADIUS, DIALOG_MAX_WIDTH, DIALOG_PADDING, FONT_SCORE, FULL, GUTTER, ITEM_GAP, SCRIM,
+        SURFACE,
     },
-    widgets::{app_bar, back_arrow, full_screen, menu_button},
+    widgets::{app_bar, back_arrow, full_screen, main_button, menu_button},
 };
 use crate::{
     game::{
@@ -56,19 +57,19 @@ fn top_bar() -> impl Scene {
             Node { flex_grow: 1. }
             --
             Text
-            TextFont { font_size: FontSize::Px(FONT_BODY) }
+            TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
             no_wrap
             Children [
                 TextSpan
-                TextFont { font_size: FontSize::Px(FONT_BODY) }
+                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
                 TextColor({US_COLOR})
                 UsScore
                 --
                 TextSpan("   ")
-                TextFont { font_size: FontSize::Px(FONT_BODY) }
+                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
                 --
                 TextSpan
-                TextFont { font_size: FontSize::Px(FONT_BODY) }
+                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
                 TextColor({THEM_COLOR})
                 ThemScore
             ]
@@ -92,7 +93,7 @@ fn restart_overlay() -> impl Scene {
         ignore
         scoped
         Children [
-            @menu_button("Restart Game")
+            @main_button("Restart Game")
             Node { display: Display::None }
             RestartButton
             on(restart)
@@ -126,17 +127,15 @@ fn leave_dialog() -> impl Scene {
                 padding: {UiRect::all(px(DIALOG_PADDING))},
                 border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
             }
-            BackgroundColor(BAR)
+            BackgroundColor(SURFACE)
             ModalDialog
             on(ignore_released_esc)
             Children [
-                Text("Leave the game?")
-                TextFont { font_size: FontSize::Px(FONT_HEADING) }
-                TextColor(TEXT)
+                @heading("Leave the game?")
                 --
                 @menu_button("Leave") TabIndex(0) on(leave)
                 --
-                @menu_button("Stay") TabIndex(0) on(stay)
+                @main_button("Stay") TabIndex(0) on(stay)
             ]
         ]
     }

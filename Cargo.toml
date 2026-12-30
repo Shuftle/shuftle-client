@@ -45,7 +45,6 @@ bevy = { workspace = true, features = [
     "bevy_settings",
     "bevy_ui_render",
     "bevy_ui_widgets",
-    "default_font",
     "scene",
     "sprite_picking",
     "ui_picking",

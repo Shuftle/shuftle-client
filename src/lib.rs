@@ -18,7 +18,7 @@ use camera::CameraPlugin;
 use game::{bots::BotsPlugin, felt::FeltPlugin, layout::LayoutPlugin, table::TablePlugin};
 use settings::{APP_NAME, SavingPlugin};
 use state::StatePlugin;
-use ui::{hud::HudPlugin, screens::MenuPlugin};
+use ui::{hud::HudPlugin, screens::MenuPlugin, text::FontPlugin};
 
 /// The most time a frame moves the game on by. The game's clock comes from the
 /// renderer, so after the game sat idle the wait can show up a frame or two
@@ -63,6 +63,7 @@ pub fn app(window: Window) -> App {
         SavingPlugin,
         StatePlugin,
         LayoutPlugin,
+        FontPlugin,
         MenuPlugin,
         LoadingPlugin,
         FeltPlugin,

@@ -7,28 +7,7 @@ use bevy::{
 };
 
 use super::layout::TableLayout;
-use crate::settings::{FeltColour, TableLook};
-
-/// The felt's colour in the middle of the table, and at its edges.
-struct Palette {
-    centre: [f32; 3],
-    edge: [f32; 3],
-}
-
-/// The palettes of each felt colour: a billiard green, a deep blue and a
-/// casino red.
-const GREEN: Palette = Palette {
-    centre: [0.16, 0.42, 0.25],
-    edge: [0.05, 0.18, 0.11],
-};
-const BLUE: Palette = Palette {
-    centre: [0.13, 0.27, 0.45],
-    edge: [0.04, 0.09, 0.18],
-};
-const RED: Palette = Palette {
-    centre: [0.45, 0.12, 0.14],
-    edge: [0.18, 0.04, 0.05],
-};
+use crate::ui::theme::{FELT, FELT_DEEP};
 
 /// Side of the vignette texture, which is stretched over the screen.
 const VIGNETTE_SIZE: u32 = 256;
@@ -75,13 +54,7 @@ impl Plugin for FeltPlugin {
         app.init_resource::<Glow>()
             .init_resource::<Badge>()
             .add_systems(Startup, spawn_felt)
-            .add_systems(
-                Update,
-                (
-                    size_felt.run_if(resource_changed::<TableLayout>),
-                    paint_felt.run_if(resource_changed::<TableLook>),
-                ),
-            );
+            .add_systems(Update, size_felt.run_if(resource_changed::<TableLayout>));
     }
 }
 
@@ -109,18 +82,18 @@ impl FromWorld for Badge {
 #[derive(Component, Default, Clone)]
 struct Felt;
 
-/// The felt's layer with its colour.
-#[derive(Component, Default, Clone)]
-struct Vignette;
-
-/// Spawns the felt's layers. Its colour comes from the settings, painted by
-/// [`paint_felt`].
-fn spawn_felt(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+/// Spawns the felt's layers, and colours what shows past them like its edges.
+fn spawn_felt(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut clear: ResMut<ClearColor>,
+) {
+    let vignette = images.add(vignette_image(FELT, FELT_DEEP));
     let grain = images.add(grain_image());
+    clear.0 = FELT_DEEP;
     commands.spawn_scene_list(bsn_list! {
         Felt
-        Vignette
-        Sprite
+        Sprite { image: vignette }
         Transform { translation: {Vec3::Z * VIGNETTE_Z} }
         --
         // Tiled over the screen.
@@ -144,45 +117,14 @@ fn size_felt(layout: Res<TableLayout>, mut layers: Query<&mut Sprite, With<Felt>
     }
 }
 
-/// Colours the felt, and what shows past it, in the chosen colour.
-fn paint_felt(
-    table_look: Res<TableLook>,
-    mut vignette: Single<&mut Sprite, With<Vignette>>,
-    mut images: ResMut<Assets<Image>>,
-    mut clear: ResMut<ClearColor>,
-) {
-    let palette = palette(table_look.felt);
-    vignette.image = images.add(vignette_image(&palette));
-    let [r, g, b] = palette.edge;
-    clear.0 = Color::srgb(r, g, b);
-}
-
-/// Returns how the felt in `colour` looks in the middle of the table, to show
-/// it in a swatch.
-pub fn felt_swatch(colour: FeltColour) -> Color {
-    let [r, g, b] = palette(colour).centre;
-    Color::srgb(r, g, b)
-}
-
-/// Returns the palette of the felt in `colour`.
-fn palette(colour: FeltColour) -> Palette {
-    match colour {
-        FeltColour::Green => GREEN,
-        FeltColour::Blue => BLUE,
-        FeltColour::Red => RED,
-    }
-}
-
-/// Draws the felt's colour in `palette`: lighter in the middle, darker
-/// towards the edges.
-fn vignette_image(palette: &Palette) -> Image {
+/// Draws the felt's colour: `centre` in the middle, darkening to `edge`
+/// towards the corners.
+fn vignette_image(centre: Color, edge: Color) -> Image {
+    let (centre, edge) = (centre.to_srgba(), edge.to_srgba());
     image(VIGNETTE_SIZE, |x, y| {
         let uv = Vec2::new(x as f32, y as f32) / VIGNETTE_SIZE as f32 * 2. - 1.;
         let vignette = (uv.length() / std::f32::consts::SQRT_2).powf(VIGNETTE_FALLOFF);
-        let [r, g, b] = std::array::from_fn(|channel| {
-            palette.centre[channel] + (palette.edge[channel] - palette.centre[channel]) * vignette
-        });
-        [r, g, b, 1.]
+        centre.mix(&edge, vignette).to_f32_array()
     })
 }
 

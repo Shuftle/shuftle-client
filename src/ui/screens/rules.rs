@@ -5,10 +5,7 @@ use bevy::prelude::*;
 use crate::{
     catalog::Game,
     state::Screen,
-    ui::{
-        theme::{FONT_SMALL, FULL, TEXT},
-        widgets::screen,
-    },
+    ui::{text::body, theme::FULL, widgets::screen},
 };
 
 pub fn scene(game: Game) -> impl Scene {
@@ -16,9 +13,7 @@ pub fn scene(game: Game) -> impl Scene {
         Screen::Rules(game),
         game.name(),
         bsn_list! {
-            Text({game.rules()})
-            TextFont { font_size: FontSize::Px(FONT_SMALL) }
-            TextColor(TEXT)
+            @body(game.rules())
             Node { width: FULL }
         },
     )

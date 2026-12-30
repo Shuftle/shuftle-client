@@ -20,7 +20,7 @@ use bevy::{
 use super::widgets;
 use crate::{
     catalog::Game,
-    settings::{BackId, DeckId, FeltColour},
+    settings::{BackId, DeckId},
     state::{AppState, Screen, is_back},
 };
 
@@ -57,8 +57,7 @@ impl Plugin for MenuPlugin {
             // Moves the check to the option picked in a row of choices.
             .add_observer(radio_self_update)
             .add_observer(settings::pick::<DeckId>)
-            .add_observer(settings::pick::<BackId>)
-            .add_observer(settings::pick::<FeltColour>);
+            .add_observer(settings::pick::<BackId>);
     }
 }
 

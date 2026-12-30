@@ -5,10 +5,8 @@ use bevy::{prelude::*, text::LineHeight, ui_widgets::Activate};
 use crate::{
     state::Screen,
     ui::{
-        theme::{
-            FONT_BODY, FONT_SMALL, FULL, ITEM_GAP, PARAGRAPH_GAP, PARAGRAPH_LINE_HEIGHT,
-            SECTION_GAP, TEXT, TEXT_DIM,
-        },
+        text::{body, small},
+        theme::{FULL, ITEM_GAP, PARAGRAPH_GAP, PARAGRAPH_LINE_HEIGHT, SECTION_GAP},
         widgets::{menu_button, screen},
     },
 };
@@ -34,9 +32,7 @@ pub fn scene() -> impl Scene {
         .map(|paragraph| {
             let line_height = LineHeight::RelativeToFont(PARAGRAPH_LINE_HEIGHT);
             bsn! {
-                Text({paragraph})
-                TextFont { font_size: FontSize::Px(FONT_BODY) }
-                TextColor(TEXT)
+                @body(paragraph)
                 line_height
                 Node { width: FULL }
             }
@@ -81,9 +77,7 @@ pub fn scene() -> impl Scene {
                         @menu_button("Website") on(open(WEBSITE_URL))
                     ]
                     --
-                    Text({version})
-                    TextFont { font_size: FontSize::Px(FONT_SMALL) }
-                    TextColor(TEXT_DIM)
+                    @small(&version)
                 ]
             ]
         },

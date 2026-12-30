@@ -4,10 +4,7 @@ use bevy::prelude::*;
 
 use crate::{
     state::AppState,
-    ui::{
-        theme::{FONT_HEADING, TEXT},
-        widgets::full_screen,
-    },
+    ui::{text::heading, widgets::full_screen},
 };
 
 pub fn scene() -> impl Scene {
@@ -20,9 +17,7 @@ pub fn scene() -> impl Scene {
         }
         scoped
         Children [
-            Text("Loading…")
-            TextFont { font_size: FontSize::Px(FONT_HEADING) }
-            TextColor(TEXT)
+            @heading("Loading…")
         ]
     }
 }

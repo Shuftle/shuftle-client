@@ -6,34 +6,55 @@ use bevy::prelude::*;
 
 use crate::assets::{CARD_HEIGHT, CARD_WIDTH};
 
-/// Text on the felt: a warm off-white, softer than pure white.
-pub const TEXT: Color = Color::srgb(0.96, 0.93, 0.85);
-/// Text that matters less, like a version number: the same colour, fainter.
-pub const TEXT_DIM: Color = Color::srgba(0.96, 0.93, 0.85, 0.6);
+/// The felt, in the middle of the screen and at its edges.
+pub const FELT: Color = Color::srgb_u8(0x1E, 0x52, 0x35);
+pub const FELT_DEEP: Color = Color::srgb_u8(0x0E, 0x2A, 0x1B);
+/// Panels over the felt, like a dialog.
+pub const SURFACE: Color = Color::srgb_u8(0x16, 0x32, 0x22);
 
-/// Buttons: dark glass over the felt, darker when hovered and pressed, with a
-/// faint light edge.
-pub const BUTTON: Color = Color::srgba(0., 0., 0., 0.35);
-pub const BUTTON_HOVERED: Color = Color::srgba(0., 0., 0., 0.5);
-pub const BUTTON_PRESSED: Color = Color::srgba(0., 0., 0., 0.65);
-pub const BUTTON_BORDER: Color = Color::srgba(1., 1., 1., 0.25);
-/// The chosen option in a row of choices: lighter than a button, with the
-/// text's colour as a solid edge.
-pub const CHOSEN: Color = Color::srgba(1., 1., 1., 0.15);
-pub const CHOSEN_BORDER: Color = TEXT;
+/// Text on the felt.
+pub const TEXT: Color = Color::srgb_u8(0xF3, 0xEB, 0xD8);
+/// Text that matters less, like a version number.
+pub const TEXT_DIM: Color = Color::srgb_u8(0xC3, 0xCF, 0xBE);
 
-/// Behind the bar at the top of the table.
-pub const BAR: Color = Color::srgba(0., 0., 0., 0.3);
+/// The main action of a screen, and the chosen option.
+pub const GOLD: Color = Color::srgb_u8(0xE8, 0xBC, 0x66);
+pub const GOLD_HOVERED: Color = Color::srgb_u8(0xDC, 0xAF, 0x57);
+pub const GOLD_PRESSED: Color = Color::srgb_u8(0xC9, 0x9C, 0x46);
+/// Text on gold.
+pub const INK: Color = Color::srgb_u8(0x1D, 0x19, 0x0F);
+
+/// Other buttons and options: a lighter green than the felt, darker when
+/// hovered and pressed.
+pub const BUTTON: Color = Color::srgb_u8(0x2F, 0x6B, 0x4A);
+pub const BUTTON_HOVERED: Color = Color::srgb_u8(0x28, 0x5C, 0x40);
+pub const BUTTON_PRESSED: Color = Color::srgb_u8(0x21, 0x4D, 0x35);
+
+/// The soft shadow under buttons and options: its colour, how far down it
+/// falls and how blurred it is.
+pub const SHADOW: Color = Color::srgba(0., 0., 0., 0.45);
+pub const SHADOW_OFFSET: f32 = 3.;
+pub const SHADOW_BLUR: f32 = 8.;
+
+/// Behind a button with no fill of its own, while it's hovered and pressed.
+pub const BARE_HOVERED: Color = Color::srgba(0., 0., 0., 0.2);
+pub const BARE_PRESSED: Color = Color::srgba(0., 0., 0., 0.35);
 
 /// Over the table while a dialog is open.
-pub const SCRIM: Color = Color::srgba(0., 0., 0., 0.5);
+pub const SCRIM: Color = Color::srgba(0.012, 0.047, 0.031, 0.55);
 
 /// Text sizes, from the game's name down to the smallest labels.
-pub const FONT_TITLE: f32 = 64.;
-pub const FONT_HEADING: f32 = 36.;
-pub const FONT_BUTTON: f32 = 26.;
-pub const FONT_BODY: f32 = 24.;
-pub const FONT_SMALL: f32 = 20.;
+pub const FONT_TITLE: f32 = 56.;
+pub const FONT_HEADING: f32 = 28.;
+pub const FONT_SECTION: f32 = 22.;
+pub const FONT_ICON: f32 = 22.;
+/// The back arrow, a thin sign that needs a bigger size to be seen.
+pub const FONT_ARROW: f32 = 34.;
+pub const FONT_BUTTON: f32 = 21.;
+pub const FONT_BODY: f32 = 18.;
+pub const FONT_SMALL: f32 = 14.;
+/// The score in the bar over the table.
+pub const FONT_SCORE: f32 = 24.;
 /// Height of a line in paragraphs, relative to the font size: looser than
 /// Bevy's default, for running text.
 pub const PARAGRAPH_LINE_HEIGHT: f32 = 1.5;
@@ -59,7 +80,9 @@ pub const DIALOG_MAX_WIDTH: f32 = BUTTON_MAX_WIDTH + 2. * DIALOG_PADDING;
 pub const CONTENT_MAX_WIDTH: f32 = 720.;
 /// Space around a button's label, sideways and up and down.
 pub const BUTTON_PADDING: Vec2 = Vec2::new(24., 10.);
-pub const BUTTON_RADIUS: f32 = 10.;
+pub const BUTTON_RADIUS: f32 = 14.;
+/// Height of a button with a label.
+pub const BUTTON_HEIGHT: f32 = 56.;
 pub const BORDER: f32 = 1.;
 /// Width of the edge of an option in a row of choices.
 pub const CHOICE_BORDER: f32 = 2.;

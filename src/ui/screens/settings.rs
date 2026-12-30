@@ -7,12 +7,11 @@ use crate::{
     assets::{
         BACK_FILE, ITALIAN_BACKS, ITALIAN_BACKS_DIR, ITALIAN_DECKS, ITALIAN_DECKS_DIR, italian_face,
     },
-    game::felt::felt_swatch,
-    settings::{BackId, CardLook, DeckId, FeltColour, TableLook},
+    settings::{BackId, CardLook, DeckId},
     state::Screen,
     ui::{
         theme::{FULL, SECTION_GAP},
-        widgets::{Choice, ChoiceOption, Preview, choice_row, screen},
+        widgets::{Choice, ChoiceOption, choice_row, screen},
     },
 };
 
@@ -21,28 +20,27 @@ const DECK_PREVIEW: (Suit, ItalianRank) = (Suit::Cups, ItalianRank::King);
 
 /// Shows the settings, with what the player chose checked. A choice naming
 /// something that's gone shows what replaces it.
-pub fn spawn(mut commands: Commands, card_look: Res<CardLook>, table_look: Res<TableLook>) {
+pub fn spawn(mut commands: Commands, card_look: Res<CardLook>) {
     commands.spawn_scene(scene(
         DeckId(card_look.deck.deck().id.into()),
         BackId(card_look.back.back().id.into()),
-        table_look.felt,
     ));
 }
 
-/// A row of choices per setting, each option with a preview, with `deck`,
-/// `back` and `felt` checked.
-fn scene(deck: DeckId, back: BackId, felt: FeltColour) -> impl Scene {
+/// A row of choices per setting, each option with a preview, with `deck` and
+/// `back` checked.
+fn scene(deck: DeckId, back: BackId) -> impl Scene {
     let (suit, rank) = DECK_PREVIEW;
     let decks = ITALIAN_DECKS
         .iter()
         .map(|deck| ChoiceOption {
             value: DeckId(deck.id.into()),
             name: deck.name,
-            preview: Preview::Image(format!(
+            image: format!(
                 "{ITALIAN_DECKS_DIR}/{}/{}",
                 deck.id,
                 italian_face(suit, rank)
-            )),
+            ),
         })
         .collect();
     let backs = ITALIAN_BACKS
@@ -50,15 +48,7 @@ fn scene(deck: DeckId, back: BackId, felt: FeltColour) -> impl Scene {
         .map(|back| ChoiceOption {
             value: BackId(back.id.into()),
             name: back.name,
-            preview: Preview::Image(format!("{ITALIAN_BACKS_DIR}/{}/{BACK_FILE}", back.id)),
-        })
-        .collect();
-    let felts = FeltColour::ALL
-        .into_iter()
-        .map(|colour| ChoiceOption {
-            value: colour,
-            name: colour.name(),
-            preview: Preview::Swatch(felt_swatch(colour)),
+            image: format!("{ITALIAN_BACKS_DIR}/{}/{BACK_FILE}", back.id),
         })
         .collect();
     screen(
@@ -74,8 +64,6 @@ fn scene(deck: DeckId, back: BackId, felt: FeltColour) -> impl Scene {
                 @choice_row("Deck", decks, &deck)
                 --
                 @choice_row("Card back", backs, &back)
-                --
-                @choice_row("Felt", felts, &felt)
             ]
         },
     )
@@ -99,13 +87,6 @@ impl Pick for BackId {
     type Group = CardLook;
     fn field(group: &mut CardLook) -> &mut Self {
         &mut group.back
-    }
-}
-
-impl Pick for FeltColour {
-    type Group = TableLook;
-    fn field(group: &mut TableLook) -> &mut Self {
-        &mut group.felt
     }
 }
 
