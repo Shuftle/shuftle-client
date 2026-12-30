@@ -1,26 +1,24 @@
-//! What's shown over the table during a game: the bar at the top, with the
-//! score and the way back to the menu, the dialog confirming the player wants
-//! to leave, and the restart button once the game is over.
+//! What's shown over the table during a game: the way back to the menu and the
+//! score at the top, the panel confirming the player wants to leave, and the
+//! result once the game is over.
 
 use bevy::{
     input::keyboard::KeyboardInput,
-    input_focus::{FocusedInput, tab_navigation::TabIndex},
+    input_focus::{AutoFocus, FocusedInput, tab_navigation::TabIndex},
     prelude::*,
     ui_widgets::{Activate, ModalDialog, ModalDialogBarrier, RequestClose},
 };
+use shuftlib::tressette::SCORE_TO_WIN;
 
 use super::{
-    text::{heading, regular},
-    theme::{
-        BUTTON_RADIUS, DIALOG_MAX_WIDTH, DIALOG_PADDING, FONT_SCORE, FULL, GUTTER, ITEM_GAP, SCRIM,
-        SURFACE,
-    },
-    widgets::{app_bar, back_arrow, full_screen, main_button, menu_button},
+    text::{heading, small, strong},
+    theme::*,
+    widgets::{app_bar, back_arrow, backdrop, dialog_box, link_button, main_button},
 };
 use crate::{
     game::{
         messages::RestartGame,
-        table::{GameOver, ShownScore, THEM_COLOR, US_COLOR},
+        table::{GameOver, ShownScore, team_names},
     },
     state::{AppState, LeaveDialog, is_back},
 };
@@ -29,148 +27,191 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnEnter(AppState::InGame),
-            (top_bar.spawn(), restart_overlay.spawn()),
-        )
-        .add_systems(OnEnter(LeaveDialog::Open), leave_dialog.spawn())
-        .add_systems(
-            Update,
-            show_score.run_if(in_state(AppState::InGame).and_then(resource_changed::<ShownScore>)),
-        )
-        .add_observer(show_restart)
-        .add_observer(back.run_if(in_state(AppState::InGame)));
+        app.add_systems(OnEnter(AppState::InGame), top_bar.spawn())
+            .add_systems(OnEnter(LeaveDialog::Open), leave_dialog.spawn())
+            .add_systems(
+                Update,
+                show_score
+                    .run_if(in_state(AppState::InGame).and_then(resource_changed::<ShownScore>)),
+            )
+            .add_observer(show_result)
+            .add_observer(back.run_if(in_state(AppState::InGame)));
     }
 }
 
-/// The bar at the top: the arrow back to the menu, and the score on the right.
+/// The top of the table: the arrow back to the menu, and the score in the
+/// middle.
 fn top_bar() -> impl Scene {
     let scoped = DespawnOnExit(AppState::InGame);
-    // Stays on one line, in the bar, however narrow the screen.
-    let no_wrap = TextLayout::no_wrap();
+    let target = format!("to {SCORE_TO_WIN}");
     bsn! {
         @app_bar(bsn_list! {
             @back_arrow()
             on(ask_to_leave)
             --
-            // Pushes the score to the right.
-            Node { flex_grow: 1. }
-            --
-            Text
-            TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
-            no_wrap
+            Node {
+                flex_grow: 1.,
+                justify_content: JustifyContent::Center,
+            }
             Children [
-                TextSpan
-                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
-                TextColor({US_COLOR})
-                UsScore
-                --
-                TextSpan("   ")
-                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
-                --
-                TextSpan
-                TextFont { font: {regular()}, font_size: FontSize::Px(FONT_SCORE) }
-                TextColor({THEM_COLOR})
-                ThemScore
+                Node {
+                    align_items: AlignItems::Center,
+                    column_gap: px(ITEM_GAP),
+                    padding: {UiRect::axes(px(PILL_PADDING.x), px(PILL_PADDING.y))},
+                    border_radius: {BorderRadius::all(px(PILL_RADIUS))},
+                }
+                BackgroundColor(PILL)
+                Children [
+                    @team_score("Us", US_COLOR)
+                    Children [
+                        UsScore
+                        @strong("0", FONT_SCORE, US_COLOR)
+                    ]
+                    --
+                    @small(&target)
+                    --
+                    @team_score("Them", THEM_COLOR)
+                    Children [
+                        ThemScore
+                        @strong("0", FONT_SCORE, THEM_COLOR)
+                    ]
+                ]
             ]
+            --
+            // As wide as the arrow, so the score is in the middle.
+            Node { width: px(MIN_TAP) }
         })
         Node { position_type: PositionType::Absolute }
         scoped
     }
 }
 
-/// The restart button, centred on the table and hidden until the game is
-/// over. What centres it covers the screen, so it lets taps through.
-fn restart_overlay() -> impl Scene {
-    let scoped = DespawnOnExit(AppState::InGame);
-    let ignore = Pickable::IGNORE;
-    bsn! {
-        @full_screen()
-        Node {
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-        }
-        ignore
-        scoped
-        Children [
-            @main_button("Restart Game")
-            Node { display: Display::None }
-            RestartButton
-            on(restart)
-        ]
-    }
-}
-
-/// Asks whether to leave the game, in a box over the dimmed table, which
-/// keeps going behind it and can't be tapped. Esc, or a tap outside the box,
-/// closes it, and Enter picks the focused button, Stay at first.
+/// Asks whether to leave the game, in a dialog over the dimmed table, which
+/// keeps going behind it and can't be tapped. Esc, or a tap outside the dialog,
+/// closes it, and Enter picks the focused button, the one staying at first.
 fn leave_dialog() -> impl Scene {
     let scoped = DespawnOnExit(LeaveDialog::Open);
     bsn! {
-        @full_screen()
-        Node {
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            padding: {UiRect::all(px(GUTTER))},
-        }
-        BackgroundColor(SCRIM)
+        @backdrop()
         ModalDialogBarrier
         scoped
         on(close)
         Children [
-            Node {
-                width: FULL,
-                max_width: px(DIALOG_MAX_WIDTH),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(ITEM_GAP),
-                padding: {UiRect::all(px(DIALOG_PADDING))},
-                border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
-            }
-            BackgroundColor(SURFACE)
+            @dialog_box()
             ModalDialog
             on(ignore_released_esc)
             Children [
                 @heading("Leave the game?")
                 --
-                @menu_button("Leave") TabIndex(0) on(leave)
+                @main_button("Keep playing") TabIndex(0) AutoFocus on(stay)
                 --
-                @main_button("Stay") TabIndex(0) on(stay)
+                @link_button("Leave") TabIndex(0) on(leave)
             ]
         ]
     }
 }
 
-/// Writes the score in the top bar.
+/// A team's side of the score: its name, over the points added to it. As wide
+/// whatever the name, which is cut if it doesn't fit.
+fn team_score(name: &str, color: Color) -> impl Scene {
+    let no_wrap = TextLayout::no_wrap();
+    bsn! {
+        Node {
+            width: px(SCORE_WIDTH),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+        }
+        Children [
+            Node {
+                max_width: FULL,
+                overflow: Overflow::clip_x(),
+            }
+            Children [
+                @strong(name, FONT_SMALL, color)
+                no_wrap
+            ]
+        ]
+    }
+}
+
+/// Writes the score at the top.
 fn show_score(
     shown: Res<ShownScore>,
-    mut us: Single<&mut TextSpan, (With<UsScore>, Without<ThemScore>)>,
-    mut them: Single<&mut TextSpan, With<ThemScore>>,
+    mut us: Single<&mut Text, (With<UsScore>, Without<ThemScore>)>,
+    mut them: Single<&mut Text, With<ThemScore>>,
 ) {
-    us.0 = format!("Us {}", shown.us);
-    them.0 = format!("Them {}", shown.them);
+    us.0 = shown.us.to_string();
+    them.0 = shown.them.to_string();
 }
 
-/// Shows the restart button once the game is over.
-fn show_restart(_: On<GameOver>, mut button: Single<&mut Node, With<RestartButton>>) {
-    button.display = Display::Flex;
-}
-
-/// Called when the restart button is activated: it hides, and a new game
-/// starts.
-fn restart(
-    activate: On<Activate>,
-    mut buttons: Query<&mut Node, With<RestartButton>>,
-    mut commands: Commands,
-) {
-    if let Ok(mut node) = buttons.get_mut(activate.entity) {
-        node.display = Display::None;
+/// A team's points and who is in it.
+fn team_result(points: u8, names: &str, color: Color) -> impl Scene {
+    let points = points.to_string();
+    // Long names wrap, each team keeping to its half.
+    let centred = TextLayout::justify(Justify::Center);
+    bsn! {
+        Node {
+            flex_grow: 1.,
+            flex_basis: px(0),
+            min_width: px(0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            overflow: Overflow::clip_x(),
+        }
+        Children [
+            @strong(&points, FONT_RESULT_SCORE, color)
+            --
+            @small(names)
+            centred
+        ]
     }
+}
+
+/// Shows who won, once the game is over.
+fn show_result(_: On<GameOver>, shown: Res<ShownScore>, mut commands: Commands) {
+    let scoped = DespawnOnExit(AppState::InGame);
+    let title = if shown.us > shown.them {
+        "You win"
+    } else {
+        "You lose"
+    };
+    let (us, them) = (shown.us, shown.them);
+    let (ours, theirs) = (team_names(true), team_names(false));
+    commands.spawn_scene(bsn! {
+        @backdrop()
+        ResultPanel
+        scoped
+        Children [
+            @dialog_box()
+            Children [
+                @strong(title, FONT_RESULT, TEXT)
+                --
+                Node {
+                    width: FULL,
+                    column_gap: px(ITEM_GAP),
+                }
+                Children [
+                    @team_result(us, &ours, US_COLOR)
+                    --
+                    @team_result(them, &theirs, THEM_COLOR)
+                ]
+                --
+                @main_button("Play again") on(restart)
+                --
+                @link_button("Back to home") on(leave)
+            ]
+        ]
+    });
+}
+
+/// Called when the player asks to play again: the result goes, and a new game
+/// starts.
+fn restart(_: On<Activate>, panel: Single<Entity, With<ResultPanel>>, mut commands: Commands) {
+    commands.entity(*panel).despawn();
     commands.trigger(RestartGame);
 }
 
-/// Called when the back arrow in the top bar is activated: asks whether to
-/// leave the game.
+/// Called when the back arrow is activated: asks whether to leave the game.
 fn ask_to_leave(_: On<Activate>, mut next: ResMut<NextState<LeaveDialog>>) {
     next.set(LeaveDialog::Open);
 }
@@ -217,13 +258,13 @@ fn back(
     }
 }
 
-/// The POV player's team's score, and the other team's, in the top bar.
+/// The POV player's team's score, and the other team's, at the top.
 #[derive(Component, Default, Clone)]
 struct UsScore;
 
 #[derive(Component, Default, Clone)]
 struct ThemScore;
 
-/// The restart button, shown only once the game is over.
+/// The result shown once the game is over.
 #[derive(Component, Default, Clone)]
-struct RestartButton;
+struct ResultPanel;

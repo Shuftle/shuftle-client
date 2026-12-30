@@ -15,15 +15,30 @@ use crate::assets::{CARD_HEIGHT, CARD_WIDTH};
 /// Width over height of the card images.
 const CARD_ASPECT: f32 = CARD_WIDTH as f32 / CARD_HEIGHT as f32;
 
-/// Height of the name under a marker, as a share of the marker's, and the space
-/// between them.
-const LABEL_SHARE: f32 = 0.22;
-const LABEL_SPACE: f32 = 2.;
-
-/// The badge in a marker's corner: its width, and its gap to the marker's
-/// edges, as shares of the marker's width.
-const BADGE_SHARE: f32 = 0.42;
-const BADGE_GAP: f32 = 0.07;
+/// Another player's seat, at full size: its widest, its picture, its name tag
+/// and how far that overlaps the picture, the row with their card count, and
+/// the text of the name.
+pub const SEAT_WIDTH: f32 = 136.;
+pub const SEAT_AVATAR: f32 = 56.;
+pub const SEAT_TAG: f32 = 22.;
+pub const SEAT_TAG_OVERLAP: f32 = 8.;
+pub const SEAT_COUNT: f32 = 22.;
+pub const SEAT_HEIGHT: f32 = SEAT_AVATAR + SEAT_TAG - SEAT_TAG_OVERLAP + SEAT_COUNT;
+pub const SEAT_NAME_SIZE: f32 = 15.;
+/// A seat's width, as a share of the table's, and at most this many margins,
+/// so a name a bit wider than it stays on screen.
+const SEAT_WIDTH_SHARE: f32 = 0.26;
+const SEAT_WIDTH_PER_MARGIN: f32 = 10.;
+/// How much wider than its seat a name may get.
+const NAME_ALLOWANCE: f32 = 0.1;
+/// The most of the table's height a seat takes: shorter screens shrink it.
+const SEAT_HEIGHT_SHARE: f32 = 0.32;
+/// Height of a card flying to or from a seat, as a share of the seat's.
+const FLIGHT_SHARE: f32 = 0.5;
+/// Height of the row above the hand with the POV player's picture and whose
+/// turn it is. Upright screens keep it free of the trick; wide ones have room
+/// beside it.
+pub const POV_ROW: f32 = 44.;
 
 /// The screen size assumed until the window reports its own.
 const INITIAL_SIZE: Vec2 = Vec2::new(1280., 720.);
@@ -55,11 +70,6 @@ const LANDSCAPE_HAND: HandShape = HandShape {
     rows: 1,
     share: 0.35,
 };
-
-/// Height of a marker, as a share of the table's shorter side, but never more
-/// than this share of a hand card's.
-const MARKER_SHARE: f32 = 0.18;
-const MARKER_TO_HAND: f32 = 0.6;
 
 /// The trick is a diamond this many cards wide and tall.
 const TRICK_COLUMNS: f32 = 3.;
@@ -116,13 +126,10 @@ pub enum Place {
     Hand { index: usize, count: usize },
     /// Played in the trick by the player at this side.
     Trick(Side),
-    /// The card back standing for the hand of the player at this side, also
-    /// where the tricks they take go. The POV player has none on screen: theirs
-    /// is just below the bottom edge.
+    /// The seat of the player at this side, where their cards come from and
+    /// the tricks they take go. The POV player has none on screen: theirs is
+    /// just below the bottom edge.
     Marker(Side),
-    /// The badge with the card count, in the top right corner of the marker of
-    /// the player at this side.
-    Badge(Side),
 }
 
 /// The table's layout for the current window size.
@@ -131,8 +138,15 @@ pub struct TableLayout {
     pub size: Vec2,
     hand_card: Vec2,
     trick_card: Vec2,
-    marker_card: Vec2,
+    seat: Vec2,
+    /// How much seats are shrunk from their full size.
+    seat_scale: f32,
     gap: f32,
+    margin: f32,
+    /// Top of the hand's highest row.
+    hand_top: f32,
+    /// Height left free above the hand before the side seats.
+    side_floor: f32,
     /// Most hand cards on a row.
     columns: usize,
     /// Centre of the bottom row of the hand.
@@ -170,21 +184,30 @@ impl TableLayout {
         let hand_bottom_row = -half.y + margin + hand_card.y * 0.5;
 
         let hand_top = -half.y + margin + rows as f32 * hand_card.y + (rows - 1) as f32 * gap;
-        let table_min = Vec2::new(-half.x + margin, hand_top + gap);
         let top = safe_top + BAR_HEIGHT;
         let table_max = half - margin - Vec2::Y * top;
-        let table_size = table_max - table_min;
+        // Upright screens have the POV player's row between the hand and the
+        // table; on wide ones only the side seats stay above it.
+        let (reserved, side_floor) = if is_portrait(size) {
+            (POV_ROW + gap, 0.)
+        } else {
+            (0., POV_ROW + gap)
+        };
+        let table_min = Vec2::new(-half.x + margin, hand_top + gap + reserved);
+        let table_size = (table_max - table_min).max(Vec2::ZERO);
 
-        let marker_card = card_of_height(
-            (table_size.min_element() * MARKER_SHARE).min(hand_card.y * MARKER_TO_HAND),
-        );
+        let seat_width = (table_size.x * SEAT_WIDTH_SHARE)
+            .min(margin * SEAT_WIDTH_PER_MARGIN)
+            .min(SEAT_WIDTH);
+        let seat_scale = (table_size.y * SEAT_HEIGHT_SHARE / SEAT_HEIGHT).min(1.);
+        let seat = Vec2::new(seat_width, SEAT_HEIGHT * seat_scale);
 
-        // The trick fills what the markers leave, but never with cards bigger
+        // The trick fills what the seats leave, but never with cards bigger
         // than the hand's.
-        let trick_width = table_size.x - 2. * (marker_card.x + gap);
-        // The top player's marker and name take the top of the table.
-        let top_marker = marker_card.y * (1. + LABEL_SHARE) + LABEL_SPACE + gap;
-        let trick_height = table_size.y - top_marker;
+        let trick_width = table_size.x - 2. * (seat.x * (1. + NAME_ALLOWANCE) + gap);
+        // The top player's seat takes the top of the table.
+        let top_seat = seat.y + gap;
+        let trick_height = table_size.y - top_seat;
         let trick_card = card_of_width(
             ((trick_width - (TRICK_COLUMNS - 1.) * gap) / TRICK_COLUMNS)
                 .min((trick_height - (TRICK_ROWS - 1.) * gap) / TRICK_ROWS * CARD_ASPECT)
@@ -192,15 +215,19 @@ impl TableLayout {
         );
         let trick_center = Vec2::new(
             (table_min.x + table_max.x) * 0.5,
-            (table_min.y + table_max.y - top_marker) * 0.5,
+            (table_min.y + table_max.y - top_seat) * 0.5,
         );
 
         Self {
             size,
             hand_card,
             trick_card,
-            marker_card,
+            seat,
+            seat_scale,
             gap,
+            margin,
+            hand_top,
+            side_floor,
             columns,
             hand_bottom_row,
             table_min,
@@ -225,29 +252,46 @@ impl TableLayout {
                     }
             }
             Place::Marker(side) => {
-                let card = self.marker_card;
-                let middle = (self.table_min.y + self.table_max.y) * 0.5;
+                let seat = self.seat;
+                let middle = (self.table_min.y + self.side_floor + self.table_max.y) * 0.5;
                 match side {
-                    Side::Bottom => Vec2::new(0., -self.size.y * 0.5 - card.y),
-                    Side::Right => Vec2::new(self.table_max.x - card.x * 0.5, middle),
-                    Side::Top => Vec2::new(0., self.table_max.y - card.y * 0.5),
-                    Side::Left => Vec2::new(self.table_min.x + card.x * 0.5, middle),
+                    Side::Bottom => Vec2::new(0., -self.size.y * 0.5 - seat.y),
+                    Side::Right => Vec2::new(self.table_max.x - seat.x * 0.5, middle),
+                    Side::Top => Vec2::new(0., self.table_max.y - seat.y * 0.5),
+                    Side::Left => Vec2::new(self.table_min.x + seat.x * 0.5, middle),
                 }
-            }
-            Place::Badge(side) => {
-                let width = self.marker_card.x * BADGE_SHARE;
-                let gap = self.marker_card.x * BADGE_GAP;
-                self.position(Place::Marker(side)) + self.marker_card * 0.5
-                    - Vec2::splat(gap + width * 0.5)
             }
         }
     }
 
-    /// Returns the size of the name under a marker, and how far below the
-    /// marker's centre the name's centre is.
+    /// Returns the size of the name in a seat, and how far from the seat's
+    /// centre the name's centre is.
     pub fn marker_label(&self) -> (f32, f32) {
-        let size = self.marker_card.y * LABEL_SHARE;
-        (size, -(self.marker_card.y + size) * 0.5 - LABEL_SPACE)
+        let from_top = SEAT_AVATAR - SEAT_TAG_OVERLAP + SEAT_TAG * 0.5;
+        (
+            SEAT_NAME_SIZE * self.seat_scale,
+            (SEAT_HEIGHT * 0.5 - from_top) * self.seat_scale,
+        )
+    }
+
+    /// Returns how much seats are shrunk from their full size.
+    pub fn seat_scale(&self) -> f32 {
+        self.seat_scale
+    }
+
+    /// Returns the bottom left corner of the POV player's row, and how far from
+    /// the screen's sides it is.
+    pub fn pov_row(&self) -> (Vec2, f32) {
+        let corner = Vec2::new(-self.size.x * 0.5 + self.margin, self.hand_top + self.gap);
+        (corner, self.margin)
+    }
+
+    /// Returns the size a card has at `place`: at a seat, a small card.
+    pub fn flight_size(&self, place: Place) -> Vec2 {
+        match place {
+            Place::Marker(_) => card_of_height(self.seat.y * FLIGHT_SHARE),
+            Place::Hand { .. } | Place::Trick(_) => self.card_size(place),
+        }
     }
 
     /// Returns the size of a card at `place`.
@@ -255,8 +299,7 @@ impl TableLayout {
         match place {
             Place::Hand { .. } => self.hand_card,
             Place::Trick(_) => self.trick_card,
-            Place::Marker(_) => self.marker_card,
-            Place::Badge(_) => Vec2::splat(self.marker_card.x * BADGE_SHARE),
+            Place::Marker(_) => self.seat,
         }
     }
 

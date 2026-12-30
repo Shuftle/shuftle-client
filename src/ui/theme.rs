@@ -36,6 +36,9 @@ pub const SHADOW: Color = Color::srgba(0., 0., 0., 0.45);
 pub const SHADOW_OFFSET: f32 = 3.;
 pub const SHADOW_BLUR: f32 = 8.;
 
+/// Behind the score.
+pub const PILL: Color = Color::srgba(0., 0., 0., 0.35);
+
 /// Behind a button with no fill of its own, while it's hovered and pressed.
 pub const BARE_HOVERED: Color = Color::srgba(0., 0., 0., 0.2);
 pub const BARE_PRESSED: Color = Color::srgba(0., 0., 0., 0.35);
@@ -54,8 +57,9 @@ pub const FONT_BODY: f32 = 18.;
 pub const FONT_SMALL: f32 = 14.;
 /// The name of an option in a row of choices.
 pub const FONT_CHOICE: f32 = 16.;
-/// The score in the bar over the table.
-pub const FONT_SCORE: f32 = 24.;
+/// The score over the table, and the width of each team's side of it.
+pub const FONT_SCORE: f32 = 20.;
+pub const SCORE_WIDTH: f32 = 56.;
 /// Height of a line in paragraphs, relative to the font size: looser than
 /// Bevy's default, for running text.
 pub const PARAGRAPH_LINE_HEIGHT: f32 = 1.5;
@@ -73,10 +77,6 @@ pub const PARAGRAPH_GAP: f32 = 16.;
 pub const MIN_TAP: f32 = 48.;
 /// Widest a button gets.
 pub const BUTTON_MAX_WIDTH: f32 = 360.;
-/// Space between a dialog's edges and what's in it.
-pub const DIALOG_PADDING: f32 = SECTION_GAP;
-/// Widest a dialog gets: a button and the space around it.
-pub const DIALOG_MAX_WIDTH: f32 = BUTTON_MAX_WIDTH + 2. * DIALOG_PADDING;
 /// Widest a screen's content gets.
 pub const CONTENT_MAX_WIDTH: f32 = 720.;
 /// Space around a button's label, sideways and up and down.
@@ -91,6 +91,8 @@ pub const CHOICE_BORDER: f32 = 2.;
 pub const CHOICE_PADDING: Vec2 = Vec2::new(4., 12.);
 /// Space between options, and between an option's preview and name.
 pub const CHOICE_GAP: f32 = 8.;
+/// Options narrower than this go to a new row.
+pub const CHOICE_MIN_WIDTH: f32 = 70.;
 /// An option's preview: a small card, in the cards' shape.
 pub const PREVIEW_WIDTH: f32 = 48.;
 pub const PREVIEW_HEIGHT: f32 = PREVIEW_WIDTH * CARD_HEIGHT as f32 / CARD_WIDTH as f32;
@@ -146,6 +148,35 @@ pub const LINK_MIN_WIDTH: f32 = 240.;
 
 /// The width of the logo above the game's name.
 pub const LOGO_WIDTH: f32 = 150.;
+
+/// The colours of the POV player's team, and of the other one.
+pub const US_COLOR: Color = Color::srgb_u8(0xA8, 0xD1, 0xFF);
+pub const THEM_COLOR: Color = Color::srgb_u8(0xFF, 0xB7, 0xAB);
+
+/// A player's name tag: its corners and the team's underline. The pictures'
+/// ring, and the small card beside a card count.
+pub const TAG_RADIUS: f32 = 10.;
+pub const TAG_UNDERLINE: f32 = 3.;
+pub const AVATAR_RING: f32 = 3.;
+pub const COUNT_CARD: Vec2 = Vec2::new(12., 20.);
+pub const COUNT_GAP: f32 = 5.;
+/// The space around and corners of the pill behind the score.
+pub const PILL_PADDING: Vec2 = Vec2::new(18., 6.);
+pub const PILL_RADIUS: f32 = 20.;
+
+/// A dialog: its widest, corners, edge, space around what's in it and the
+/// least it keeps to the screen's edges.
+pub const DIALOG_MAX_WIDTH: f32 = 420.;
+pub const DIALOG_RADIUS: f32 = 24.;
+pub const DIALOG_EDGE: f32 = 2.;
+pub const DIALOG_PADDING: Vec2 = Vec2::new(24., 28.);
+pub const DIALOG_MARGIN: f32 = 24.;
+
+/// Space kept inside a name tag at its sides.
+pub const TAG_PADDING: f32 = 4.;
+/// Text sizes of a game's result and of the two scores under it.
+pub const FONT_RESULT: f32 = 44.;
+pub const FONT_RESULT_SCORE: f32 = 48.;
 
 /// All of the parent's width or height.
 pub const FULL: Val = Val::Percent(100.);

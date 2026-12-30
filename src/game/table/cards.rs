@@ -1,17 +1,11 @@
 //! The cards on the table: where they are, how they move, and playing them.
 
-use bevy::{
-    ecs::schedule::common_conditions::any_with_component,
-    prelude::*,
-    sprite::{BorderRect, TextureSlicer},
-    transform::TransformSystems,
-};
+use bevy::{ecs::schedule::common_conditions::any_with_component, prelude::*};
 use shuftlib::tressette::TressetteCard;
 
-use super::{TURN_COLOR, put};
+use super::put;
 use crate::{
     game::{
-        felt::{GLOW_FADE, Glow},
         layout::{Place, Side, TableLayout},
         messages::{PlayCard, TableNow},
     },
@@ -25,12 +19,8 @@ const UNPLAYABLE_TINT: Color = Color::linear_rgb(0.3, 0.3, 0.3);
 /// How far off its slot a hand card can be before it moves there rather than
 /// jumping.
 const SNAP_DISTANCE: f32 = 0.5;
-/// How opaque the glow around the cards the POV player can play is, in the turn
-/// colour, and how far it reaches past their edges.
-const PLAYABLE_ALPHA: f32 = 0.85;
-const PLAYABLE_REACH: f32 = 6.;
-/// Depth of that glow, below every card in the hand.
-const PLAYABLE_GLOW_Z: f32 = 0.5;
+/// How far the cards of a trick lean towards whoever played them, in degrees.
+const TRICK_TILT: f32 = 5.;
 
 /// Drawing order: hand cards are 1 and up, in hand order. Cards in the same
 /// layer are ordered by [`card_order`], so overlapping ones don't flicker.
@@ -51,15 +41,7 @@ impl Plugin for CardsPlugin {
             place_cards
                 .run_if(any_with_component::<Travel>.or_else(resource_changed::<TableLayout>))
                 .run_if(in_state(AppState::InGame)),
-        )
-        .add_systems(
-            PostUpdate,
-            fit_playable_glows
-                .before(TransformSystems::Propagate)
-                .run_if(any_with_component::<PlayableGlow>),
-        )
-        .add_observer(glow_playable)
-        .add_observer(unglow_playable);
+        );
     }
 }
 
@@ -122,7 +104,11 @@ fn place_cards(
             Spot::Taken(side) => (Place::Marker(side), TRICK_Z + order),
         };
         let target = layout.position(place).extend(z);
-        let size = layout.card_size(place);
+        let size = layout.flight_size(place);
+        let lean = Quat::from_rotation_z(tilt(*spot).to_radians());
+        if transform.rotation != lean {
+            transform.rotation = lean;
+        }
 
         let Some(mut travel) = travel else {
             if *spot == Spot::Hand
@@ -161,6 +147,17 @@ fn place_cards(
     }
 }
 
+/// Returns how far a card at `spot` leans, in degrees.
+fn tilt(spot: Spot) -> f32 {
+    match spot {
+        Spot::Trick(Side::Bottom) => TRICK_TILT * 0.5,
+        Spot::Trick(Side::Right) => -TRICK_TILT,
+        Spot::Trick(Side::Top) => -TRICK_TILT * 0.5,
+        Spot::Trick(Side::Left) => TRICK_TILT,
+        Spot::Hand | Spot::Taken(_) => 0.,
+    }
+}
+
 /// Returns where `card` is, and its size, as it sets off from `start`.
 pub(super) fn travel_start(
     layout: &TableLayout,
@@ -169,7 +166,7 @@ pub(super) fn travel_start(
 ) -> (Vec3, Vec2) {
     (
         layout.position(start).extend(TRAVEL_Z + card_order(card)),
-        layout.card_size(start),
+        layout.flight_size(start),
     )
 }
 
@@ -239,68 +236,6 @@ impl Travel {
 #[derive(Component, Default, Clone)]
 pub(super) struct Playable;
 
-/// The glow behind a card that can be played.
-#[derive(Component)]
-struct PlayableGlow;
-
-/// Puts a glow behind a card once it can be played.
-fn glow_playable(add: On<Add<Playable>>, glow: Res<Glow>, mut commands: Commands) {
-    commands.entity(add.entity).with_child((
-        PlayableGlow,
-        Sprite {
-            image: glow.0.clone(),
-            color: TURN_COLOR.with_alpha(PLAYABLE_ALPHA),
-            // Sliced, so the glow fades out over the same width around any
-            // card, starting at its edges.
-            image_mode: SpriteImageMode::Sliced(TextureSlicer {
-                border: BorderRect::all(GLOW_FADE),
-                max_corner_scale: PLAYABLE_REACH / GLOW_FADE,
-                ..default()
-            }),
-            ..default()
-        },
-    ));
-}
-
-/// Takes the glow away once a card can't be played anymore.
-fn unglow_playable(
-    remove: On<Remove<Playable>>,
-    children: Query<&Children>,
-    glows: Query<(), With<PlayableGlow>>,
-    mut commands: Commands,
-) {
-    for child in children.iter_descendants(remove.entity) {
-        if glows.contains(child) {
-            // The card may be on its way out, with its glow.
-            commands.entity(child).try_despawn();
-        }
-    }
-}
-
-/// Sizes the glows of playable cards to their cards, and keeps them below
-/// every card in the hand.
-fn fit_playable_glows(
-    cards: Query<(&Sprite, &Transform), Without<PlayableGlow>>,
-    mut glows: Query<(&ChildOf, &mut Sprite, &mut Transform), With<PlayableGlow>>,
-) {
-    for (child_of, mut sprite, mut transform) in &mut glows {
-        let Ok((card, card_transform)) = cards.get(child_of.parent()) else {
-            continue;
-        };
-        let Some(card_size) = card.custom_size else {
-            continue;
-        };
-        let size = card_size + Vec2::splat(PLAYABLE_REACH * 2.);
-        if sprite.custom_size != Some(size) {
-            sprite.custom_size = Some(size);
-        }
-        let z = PLAYABLE_GLOW_Z - card_transform.translation.z;
-        if transform.translation.z != z {
-            transform.translation.z = z;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -317,17 +252,6 @@ mod tests {
         let entity = table.entity(card).expect("the card is on the table");
         let sprite = table.app.world().get::<Sprite>(entity);
         sprite.is_some_and(|sprite| sprite.color != Color::WHITE)
-    }
-
-    fn glows(table: &mut Table, card: TressetteCard) -> usize {
-        let entity = table.entity(card).expect("the card is on the table");
-        let children = table.app.world().get::<Children>(entity);
-        children.map_or(0, |children| {
-            children
-                .iter()
-                .filter(|&child| table.app.world().get::<PlayableGlow>(child).is_some())
-                .count()
-        })
     }
 
     #[test]
@@ -364,14 +288,12 @@ mod tests {
             for &card in &hand {
                 let can_play = playable.contains(&card);
                 prop_assert_eq!(is_greyed(&mut table, card), !can_play);
-                prop_assert_eq!(glows(&mut table, card), usize::from(can_play));
             }
 
             // Once a card is picked, none does until the next turn.
             table.tap(playable[0]);
             for &card in &hand {
                 prop_assert!(!is_greyed(&mut table, card));
-                prop_assert_eq!(glows(&mut table, card), 0);
             }
         }
     }

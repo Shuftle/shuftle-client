@@ -159,7 +159,9 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
             --
             Node {
                 width: FULL,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: px(CHOICE_GAP),
+                row_gap: px(CHOICE_GAP),
             }
             RadioGroup
             Children [ {options} ]
@@ -180,7 +182,7 @@ fn choice(name: &str, image: String) -> impl Scene {
         Hovered
         Node {
             flex_grow: 1.,
-            flex_basis: px(0),
+            flex_basis: px(CHOICE_MIN_WIDTH),
             min_width: px(0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -202,6 +204,12 @@ fn choice(name: &str, image: String) -> impl Scene {
             --
             @body(name)
             TextFont { font_size: FontSize::Px(FONT_CHOICE) }
+            // A name too long for the option goes on more lines, even inside
+            // a word.
+            TextLayout {
+                justify: Justify::Center,
+                linebreak: LineBreak::WordOrCharacter,
+            }
             // Taps land on the option, not its name.
             ignore
         ]
@@ -214,6 +222,39 @@ pub fn screen_padding() -> UiRect {
     UiRect {
         top: px(SAFE_TOP + GUTTER),
         ..UiRect::all(px(GUTTER))
+    }
+}
+
+/// The dimmed screen behind a dialog, over the rest, with the dialog in its
+/// middle.
+pub fn backdrop() -> impl Scene {
+    bsn! {
+        @full_screen()
+        Node {
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: {UiRect::all(px(DIALOG_MARGIN))},
+        }
+        BackgroundColor(SCRIM)
+        GlobalZIndex(1)
+    }
+}
+
+/// The box of a dialog on a [`backdrop`], with its content in a centred column.
+pub fn dialog_box() -> impl Scene {
+    bsn! {
+        Node {
+            width: FULL,
+            max_width: px(DIALOG_MAX_WIDTH),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(ITEM_GAP),
+            padding: {UiRect::axes(px(DIALOG_PADDING.x), px(DIALOG_PADDING.y))},
+            border: {UiRect::all(px(DIALOG_EDGE))},
+            border_radius: {BorderRadius::all(px(DIALOG_RADIUS))},
+        }
+        BackgroundColor(SURFACE)
+        BorderColor::all(GOLD)
     }
 }
 

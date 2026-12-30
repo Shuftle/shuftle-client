@@ -24,19 +24,6 @@ const GRAIN_STRENGTH: f32 = 0.04;
 const VIGNETTE_Z: f32 = -100.;
 const GRAIN_Z: f32 = -99.;
 
-/// Side of the glow texture, which is stretched around what glows.
-const GLOW_SIZE: u32 = 64;
-/// Share of the glow, across, that's solid, the rest fading out.
-const GLOW_SOLID: f32 = 0.5;
-/// Width of the glow's fading edge, in pixels of its texture.
-pub const GLOW_FADE: f32 = GLOW_SIZE as f32 * (1. - GLOW_SOLID) * 0.5;
-
-/// Side of the badge texture, which is scaled to the badge.
-const BADGE_SIZE: u32 = 64;
-/// Width of the badge's soft rim, in pixels of its texture, so its edge stays
-/// smooth when scaled.
-const BADGE_RIM: f32 = 1.5;
-
 /// Channels in a pixel of the generated textures: red, green, blue, alpha.
 const CHANNELS: usize = 4;
 
@@ -51,30 +38,8 @@ pub struct FeltPlugin;
 
 impl Plugin for FeltPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Glow>()
-            .init_resource::<Badge>()
-            .add_systems(Startup, spawn_felt)
+        app.add_systems(Startup, spawn_felt)
             .add_systems(Update, size_felt.run_if(resource_changed::<TableLayout>));
-    }
-}
-
-/// A soft white halo, to tint and put behind something to make it stand out.
-#[derive(Resource)]
-pub struct Glow(pub Handle<Image>);
-
-impl FromWorld for Glow {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(glow_image()))
-    }
-}
-
-/// A white disc, to tint and put a number on.
-#[derive(Resource)]
-pub struct Badge(pub Handle<Image>);
-
-impl FromWorld for Badge {
-    fn from_world(world: &mut World) -> Self {
-        Self(world.resource_mut::<Assets<Image>>().add(badge_image()))
     }
 }
 
@@ -132,27 +97,6 @@ fn vignette_image(centre: Color, edge: Color) -> Image {
 fn grain_image() -> Image {
     image(GRAIN_SIZE, |x, y| {
         [0., 0., 0., noise(x, y) * GRAIN_STRENGTH]
-    })
-}
-
-/// Draws a glow: a white rectangle whose edges fade out.
-fn glow_image() -> Image {
-    image(GLOW_SIZE, |x, y| {
-        let uv = (Vec2::new(x as f32, y as f32) + 0.5) / GLOW_SIZE as f32 * 2. - 1.;
-        // How far out of the solid middle, from 0 there to 1 at the edge.
-        let out = ((uv.abs() - GLOW_SOLID).max(Vec2::ZERO) / (1. - GLOW_SOLID))
-            .length()
-            .min(1.);
-        [1., 1., 1., 1. - out * out * (3. - 2. * out)]
-    })
-}
-
-/// Draws a badge: a white disc filling the image.
-fn badge_image() -> Image {
-    let radius = BADGE_SIZE as f32 * 0.5;
-    image(BADGE_SIZE, |x, y| {
-        let distance = (Vec2::new(x as f32, y as f32) + 0.5 - radius).length();
-        [1., 1., 1., ((radius - distance) / BADGE_RIM).clamp(0., 1.)]
     })
 }
 

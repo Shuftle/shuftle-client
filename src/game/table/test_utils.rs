@@ -27,7 +27,6 @@ use super::{Card, GameOver, TablePlugin};
 use crate::{
     assets::CardImages,
     game::{
-        felt::{Badge, Glow},
         layout::{Place, TableLayout},
         messages::{PlayCard, TableEvent, TableNow, TableUpdate},
     },
@@ -67,8 +66,6 @@ impl Table {
         .add_message::<RequestRedraw>()
         .insert_resource(TableLayout::new(SCREEN, 0.))
         .insert_resource(CardImages::blank())
-        .insert_resource(Glow(Handle::default()))
-        .insert_resource(Badge(Handle::default()))
         .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME))
         .init_resource::<GamesOver>()
         .add_observer(|_: On<GameOver>, mut over: ResMut<GamesOver>| over.0 += 1);
