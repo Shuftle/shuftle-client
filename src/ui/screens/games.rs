@@ -8,7 +8,7 @@ use crate::{
     state::{AppState, Screen},
     ui::{
         theme::{BUTTON_MAX_WIDTH, FULL, ITEM_GAP},
-        widgets::{icon_button, menu_button, screen},
+        widgets::{icon_button, main_button, screen},
     },
 };
 
@@ -26,7 +26,7 @@ pub fn scene() -> impl Scene {
                     column_gap: px(ITEM_GAP),
                 }
                 Children [
-                    @menu_button(game.name()) on(start)
+                    @main_button(game.name()) on(start)
                     --
                     @icon_button("?") on(go_to(Screen::Rules(game)))
                 ]

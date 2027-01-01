@@ -6,8 +6,9 @@ use super::go_to;
 use crate::{
     state::Screen,
     ui::{
-        theme::{FONT_TITLE, ITEM_GAP, TEXT},
-        widgets::{equal_share, full_screen, menu_button, screen_padding},
+        text::title,
+        theme::ITEM_GAP,
+        widgets::{equal_share, full_screen, main_button, menu_button, screen_padding},
     },
 };
 
@@ -36,9 +37,7 @@ pub fn scene() -> impl Scene {
                 align_items: AlignItems::Center,
             }
             Children [
-                Text("Shuftle")
-                TextFont { font_size: FontSize::Px(FONT_TITLE) }
-                TextColor(TEXT)
+                @title("Shuftle")
             ]
             --
             @equal_share()
@@ -49,7 +48,7 @@ pub fn scene() -> impl Scene {
                 row_gap: px(ITEM_GAP),
             }
             Children [
-                @menu_button("Play") on(go_to(Screen::Games))
+                @main_button("Play") on(go_to(Screen::Games))
                 --
                 @menu_button("Settings") on(go_to(Screen::Settings))
                 --

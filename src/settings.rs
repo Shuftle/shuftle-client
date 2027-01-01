@@ -12,9 +12,9 @@ use crate::assets::{Back, DEFAULT_ITALIAN_BACK, DEFAULT_ITALIAN_DECK, Deck};
 /// on the web. The app's id, from `.cargo/config.toml`.
 pub const APP_NAME: &str = env!("APP_ID");
 
-/// Registers the settings groups, for `SettingsPlugin` to load.
+/// Registers the settings group, for `SettingsPlugin` to load.
 pub fn register(app: &mut App) {
-    app.register_type::<CardLook>().register_type::<TableLook>();
+    app.register_type::<CardLook>();
 }
 
 pub struct SavingPlugin;
@@ -23,13 +23,8 @@ impl Plugin for SavingPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (
-                // Not when they're loaded, at start.
-                save.run_if(resource_changed::<CardLook>.and_then(not(resource_added::<CardLook>))),
-                save.run_if(
-                    resource_changed::<TableLook>.and_then(not(resource_added::<TableLook>)),
-                ),
-            ),
+            // Not when they're loaded, at start.
+            save.run_if(resource_changed::<CardLook>.and_then(not(resource_added::<CardLook>))),
         );
     }
 }
@@ -40,13 +35,6 @@ impl Plugin for SavingPlugin {
 pub struct CardLook {
     pub deck: DeckId,
     pub back: BackId,
-}
-
-/// The table the game is played on.
-#[derive(Resource, SettingsGroup, Reflect, Default, Clone, PartialEq)]
-#[reflect(Resource, SettingsGroup, Default)]
-pub struct TableLook {
-    pub felt: FeltColour,
 }
 
 /// The deck a player chose, by id, which may name one that's gone.
@@ -80,28 +68,6 @@ impl BackId {
 impl Default for BackId {
     fn default() -> Self {
         Self(DEFAULT_ITALIAN_BACK.id.into())
-    }
-}
-
-/// The colour of the felt.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum FeltColour {
-    #[default]
-    Green,
-    Blue,
-    Red,
-}
-
-impl FeltColour {
-    pub const ALL: [Self; 3] = [Self::Green, Self::Blue, Self::Red];
-
-    /// Returns what the game calls it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Green => "Green",
-            Self::Blue => "Blue",
-            Self::Red => "Red",
-        }
     }
 }
 

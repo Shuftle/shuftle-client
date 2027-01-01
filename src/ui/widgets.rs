@@ -10,52 +10,83 @@ use bevy::{
     },
 };
 
-use super::theme::*;
+use super::{
+    text::{body, button_label, heading, icon_label, section},
+    theme::*,
+};
 use crate::{
     game::layout::{BAR_HEIGHT, SAFE_TOP},
     state::Screen,
 };
 
-/// A button or option shaded by what Bevy's widgets track: pressed, hovered
-/// and chosen.
-#[derive(Component, Default, Clone)]
-pub struct MenuButton;
+/// How a button or option looks, shaded by what Bevy's widgets track:
+/// pressed, hovered and chosen.
+#[derive(Component, Default, Clone, Copy)]
+pub enum ButtonLook {
+    /// Solid muted green, for most buttons and for options.
+    #[default]
+    Muted,
+    /// Solid gold, for the main action of a screen.
+    Gold,
+    /// Only its sign, for the way back in the bar at the top.
+    Bare,
+}
 
-/// A menu button, as wide as its column allows, and never shorter than
-/// Android's minimum touch target.
+/// A button, as wide as its column allows, for any action but the main one.
 pub fn menu_button(label: &str) -> impl Scene {
+    wide_button(label, ButtonLook::Muted)
+}
+
+/// The gold button of a screen's main action, sized like [`menu_button`].
+pub fn main_button(label: &str) -> impl Scene {
+    wide_button(label, ButtonLook::Gold)
+}
+
+fn wide_button(label: &str, look: ButtonLook) -> impl Scene {
     bsn! {
-        @button(label, FONT_BUTTON, BUTTON_PADDING)
+        @button(look, BUTTON_PADDING, BUTTON_RADIUS)
         Node {
             width: FULL,
             max_width: px(BUTTON_MAX_WIDTH),
-            min_height: px(MIN_TAP),
+            min_height: px(BUTTON_HEIGHT),
         }
+        Children [ @button_label(label, label_color(look)) ]
     }
 }
 
-fn button(label: &str, font_size: f32, padding: Vec2) -> impl Scene {
-    let ignore = Pickable::IGNORE;
+fn button(look: ButtonLook, padding: Vec2, radius: f32) -> impl Scene {
+    let (background, edge) = shade(look, false, false, false);
+    let shadow = match look {
+        ButtonLook::Bare => BoxShadow::default(),
+        ButtonLook::Muted | ButtonLook::Gold => soft_shadow(),
+    };
     bsn! {
-        MenuButton
+        look
+        shadow
         Button
         Hovered
         Node {
             padding: {UiRect::axes(px(padding.x), px(padding.y))},
             border: {UiRect::all(px(BORDER))},
-            border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
+            border_radius: {BorderRadius::all(px(radius))},
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
         }
-        BackgroundColor(BUTTON)
-        BorderColor::all(BUTTON_BORDER)
-        Children [
-            Text(label)
-            TextFont { font_size: {FontSize::Px(font_size)} }
-            TextColor(TEXT)
-            // Taps land on the button, not its label.
-            ignore
-        ]
+        BackgroundColor(background)
+        BorderColor::all(edge)
+    }
+}
+
+/// The shadow that lifts a button or option off the felt.
+fn soft_shadow() -> BoxShadow {
+    BoxShadow::new(SHADOW, px(0), px(SHADOW_OFFSET), px(0), px(SHADOW_BLUR))
+}
+
+/// The colour of the label on a button with `look`.
+fn label_color(look: ButtonLook) -> Color {
+    match look {
+        ButtonLook::Muted | ButtonLook::Bare => TEXT,
+        ButtonLook::Gold => INK,
     }
 }
 
@@ -63,20 +94,12 @@ fn button(label: &str, font_size: f32, padding: Vec2) -> impl Scene {
 #[derive(Component, Clone, Default)]
 pub struct Choice<T: Clone + Default + Send + Sync + Unpin + 'static>(pub T);
 
-/// What an option in a row of choices looks like, above its name.
-pub enum Preview {
-    /// An image, by its path in the assets, shown at the size of a card.
-    Image(String),
-    /// A swatch of a colour, the size of a card.
-    Swatch(Color),
-}
-
-/// An option in a row of choices: the value it stands for, its name, and what
-/// it looks like.
+/// An option in a row of choices: the value it stands for, its name, and the
+/// image above it, by its path in the assets, shown at the size of a card.
 pub struct ChoiceOption<T> {
     pub value: T,
     pub name: &'static str,
-    pub preview: Preview,
+    pub image: String,
 }
 
 /// A row of choices: `label` above a tile per option, all the same size and
@@ -90,16 +113,10 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
 ) -> impl Scene {
     let options: Vec<_> = options
         .into_iter()
-        .map(
-            |ChoiceOption {
-                 value,
-                 name,
-                 preview,
-             }| {
-                let checked = (value == *chosen).then_some(bsn! { Checked });
-                bsn! { @choice(name, preview) Choice::<T>(value) @{checked} }
-            },
-        )
+        .map(|ChoiceOption { value, name, image }| {
+            let checked = (value == *chosen).then_some(bsn! { Checked });
+            bsn! { @choice(name, image) Choice::<T>(value) @{checked} }
+        })
         .collect();
     bsn! {
         Node {
@@ -109,9 +126,7 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
             row_gap: px(ITEM_GAP),
         }
         Children [
-            Text(label)
-            TextFont { font_size: FontSize::Px(FONT_BODY) }
-            TextColor(TEXT)
+            @section(label)
             --
             Node {
                 width: FULL,
@@ -126,16 +141,15 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
     }
 }
 
-/// An option in a row of choices: a tile with `preview` above `name`, shaded
-/// like a button, lighter and with a solid edge while it's the chosen one.
-fn choice(name: &str, preview: Preview) -> impl Scene {
+/// An option in a row of choices: a tile with its image above `name`, shaded
+/// like a button, with a gold edge while it's the chosen one.
+fn choice(name: &str, image: String) -> impl Scene {
     let ignore = Pickable::IGNORE;
-    let (image, swatch) = match preview {
-        Preview::Image(path) => (Some(bsn! { ImageNode { image: {path} } }), None),
-        Preview::Swatch(color) => (None, Some(bsn! { BackgroundColor(color) })),
-    };
+    let (background, edge) = shade(ButtonLook::Muted, false, false, false);
+    let shadow = soft_shadow();
     bsn! {
-        MenuButton
+        ButtonLook::Muted
+        shadow
         RadioButton
         Hovered
         Node {
@@ -147,31 +161,21 @@ fn choice(name: &str, preview: Preview) -> impl Scene {
             border: {UiRect::all(px(CHOICE_BORDER))},
             border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
         }
-        BackgroundColor(BUTTON)
-        BorderColor::all(BUTTON_BORDER)
+        BackgroundColor(background)
+        BorderColor::all(edge)
         Children [
-            @preview_size()
-            @{image}
-            @{swatch}
+            Node {
+                width: px(PREVIEW_WIDTH),
+                height: px(PREVIEW_HEIGHT),
+                border_radius: {BorderRadius::all(px(PREVIEW_RADIUS))},
+            }
+            ImageNode { image: {image} }
             ignore
             --
-            Text(name)
-            TextFont { font_size: FontSize::Px(FONT_SMALL) }
-            TextColor(TEXT)
+            @body(name)
             // Taps land on the option, not its name.
             ignore
         ]
-    }
-}
-
-/// A preview in an option, the size of a small card.
-fn preview_size() -> impl Scene {
-    bsn! {
-        Node {
-            width: px(PREVIEW_WIDTH),
-            height: px(PREVIEW_HEIGHT),
-            border_radius: {BorderRadius::all(px(PREVIEW_RADIUS))},
-        }
     }
 }
 
@@ -222,9 +226,7 @@ pub fn screen(screen: Screen, title: &str, body: impl SceneList) -> impl Scene {
                 @back_arrow()
                 on(back)
                 --
-                Text(title)
-                TextFont { font_size: FontSize::Px(FONT_HEADING) }
-                TextColor(TEXT)
+                @heading(title)
             })
             --
             // The rest of the screen, scrolling, with a scrollbar on the right.
@@ -336,25 +338,30 @@ pub fn app_bar(content: impl SceneList) -> impl Scene {
                 ..default()
             }},
         }
-        BackgroundColor(BAR)
         Children [ {content} ]
     }
 }
 
 /// The arrow back to the screen above.
 pub fn back_arrow() -> impl Scene {
-    icon_button("<")
+    round_button("←", FONT_ARROW, ButtonLook::Bare)
 }
 
-/// A square button showing a single sign, as big as Android's minimum touch
+/// A round button showing a single sign, as big as Android's minimum touch
 /// target.
 pub fn icon_button(sign: &str) -> impl Scene {
+    round_button(sign, FONT_ICON, ButtonLook::Muted)
+}
+
+fn round_button(sign: &str, size: f32, look: ButtonLook) -> impl Scene {
     bsn! {
-        @button(sign, FONT_HEADING, Vec2::ZERO)
+        @button(look, Vec2::ZERO, MIN_TAP * 0.5)
         Node {
             width: px(MIN_TAP),
             height: px(MIN_TAP),
+            flex_shrink: 0.,
         }
+        Children [ @icon_label(sign, size) ]
     }
 }
 
@@ -396,23 +403,21 @@ fn back(_: On<Activate>, screen: Res<State<Screen>>, mut next: ResMut<NextState<
 /// The buttons and options whose look may have changed: pressed, hovered or
 /// chosen, as Bevy's widgets track it.
 pub type ShadeChanged = (
-    With<MenuButton>,
+    With<ButtonLook>,
     Or<(Changed<Pressed>, Changed<Hovered>, Added<Checked>)>,
 );
 
 /// Shades the buttons and options whose state changed, or that lost `Pressed`
 /// or `Checked`.
 pub fn shade_buttons(
-    mut buttons: Query<
-        (
-            Has<Pressed>,
-            &Hovered,
-            Has<Checked>,
-            &mut BackgroundColor,
-            &mut BorderColor,
-        ),
-        With<MenuButton>,
-    >,
+    mut buttons: Query<(
+        &ButtonLook,
+        Has<Pressed>,
+        &Hovered,
+        Has<Checked>,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
     changed: Query<Entity, ShadeChanged>,
     mut unpressed: RemovedComponents<Pressed>,
     mut unchecked: RemovedComponents<Checked>,
@@ -423,29 +428,29 @@ pub fn shade_buttons(
         .chain(unchecked.read())
         .collect();
     for entity in entities {
-        if let Ok((pressed, hovered, checked, mut background, mut border)) = buttons.get_mut(entity)
+        if let Ok((look, pressed, hovered, checked, mut background, mut border)) =
+            buttons.get_mut(entity)
         {
-            let (color, edge) = shade(pressed, hovered.get(), checked);
+            let (color, edge) = shade(*look, pressed, hovered.get(), checked);
             background.set_if_neq(BackgroundColor(color));
             border.set_if_neq(BorderColor::all(edge));
         }
     }
 }
 
-/// Returns the background and edge of a button or option: darker while the
-/// pointer is over it or presses it, and lighter with a solid edge while it's
+/// Returns the background and edge of a button or option with `look`: darker
+/// while the pointer is over it or presses it, and with a gold edge while it's
 /// the chosen option.
-fn shade(pressed: bool, hovered: bool, checked: bool) -> (Color, Color) {
-    let background = match (pressed, hovered, checked) {
-        (true, _, _) => BUTTON_PRESSED,
-        (false, true, _) => BUTTON_HOVERED,
-        (false, false, true) => CHOSEN,
-        (false, false, false) => BUTTON,
+fn shade(look: ButtonLook, pressed: bool, hovered: bool, checked: bool) -> (Color, Color) {
+    let [idle, over, down] = match look {
+        ButtonLook::Muted => [BUTTON, BUTTON_HOVERED, BUTTON_PRESSED],
+        ButtonLook::Gold => [GOLD, GOLD_HOVERED, GOLD_PRESSED],
+        ButtonLook::Bare => [Color::NONE, BARE_HOVERED, BARE_PRESSED],
     };
-    let edge = if checked {
-        CHOSEN_BORDER
-    } else {
-        BUTTON_BORDER
+    let background = match (pressed, hovered) {
+        (true, _) => down,
+        (false, true) => over,
+        (false, false) => idle,
     };
-    (background, edge)
+    (background, if checked { GOLD } else { Color::NONE })
 }

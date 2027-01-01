@@ -72,21 +72,22 @@ impl Plugin for LoadingPlugin {
                     ),
                 ),
             )
-            .init_resource::<PendingImages>()
+            .init_resource::<PendingAssets>()
             .add_observer(wait_for_image_node)
-            .add_systems(Last, keep_drawing.run_if(images_pending));
+            .add_systems(Last, keep_drawing.run_if(assets_pending));
     }
 }
 
-/// Images being waited for, which keep frames coming until they're in.
+/// Assets being waited for, which keep frames coming until they're in.
 #[derive(Resource, Default)]
-pub struct PendingImages(Vec<Handle<Image>>);
+pub struct PendingAssets(Vec<UntypedHandle>);
 
-impl PendingImages {
-    /// Keeps frames coming until `image` is loaded, or fails to, and returns it.
-    pub fn wait_for(&mut self, image: Handle<Image>) -> Handle<Image> {
-        self.0.push(image.clone());
-        image
+impl PendingAssets {
+    /// Keeps frames coming until `asset` is loaded, or fails to, and returns
+    /// it.
+    pub fn wait_for<A: Asset>(&mut self, asset: Handle<A>) -> Handle<A> {
+        self.0.push(asset.clone().untyped());
+        asset
     }
 }
 
@@ -95,7 +96,7 @@ fn wait_for_image_node(
     add: On<Add<ImageNode>>,
     nodes: Query<&ImageNode>,
     asset_server: Res<AssetServer>,
-    mut pending: ResMut<PendingImages>,
+    mut pending: ResMut<PendingAssets>,
 ) {
     if let Ok(node) = nodes.get(add.entity)
         && !asset_server.is_loaded_with_dependencies(&node.image)
@@ -104,22 +105,22 @@ fn wait_for_image_node(
     }
 }
 
-/// Whether any image is still loading.
-fn images_pending(pending: Res<PendingImages>) -> bool {
+/// Whether any asset is still loading.
+fn assets_pending(pending: Res<PendingAssets>) -> bool {
     !pending.0.is_empty()
 }
 
-/// Forgets the images that came in or failed, and asks for another frame
+/// Forgets the assets that came in or failed, and asks for another frame
 /// while any is still loading.
 fn keep_drawing(
-    mut pending: ResMut<PendingImages>,
+    mut pending: ResMut<PendingAssets>,
     asset_server: Res<AssetServer>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    pending.0.retain(|image| {
-        !asset_server.is_loaded_with_dependencies(image)
+    pending.0.retain(|asset| {
+        !asset_server.is_loaded_with_dependencies(asset.id())
             && !matches!(
-                asset_server.get_load_state(image),
+                asset_server.get_load_state(asset.id()),
                 Some(LoadState::Failed(_))
             )
     });
@@ -153,7 +154,7 @@ impl CardImages {
 fn load_cards(
     asset_server: Res<AssetServer>,
     card_look: Res<CardLook>,
-    mut pending: ResMut<PendingImages>,
+    mut pending: ResMut<PendingAssets>,
     mut commands: Commands,
     mut next: ResMut<NextState<AppState>>,
 ) {

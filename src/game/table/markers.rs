@@ -13,6 +13,7 @@ use crate::{
         messages::{POV, TableNow, TableSystems},
     },
     state::AppState,
+    ui::text::regular,
 };
 
 /// Returns the colour of the team `seat` plays for.
@@ -89,12 +90,14 @@ pub(super) fn spawn_markers(
                 Children [
                     MarkerCount
                     Text2d
+                    TextFont { font: {regular()} }
                     TextColor(COUNT_COLOR)
                     Transform { translation: {Vec3::Z} }
                 ]
                 --
                 MarkerName
                 Text2d({name})
+                TextFont { font: {regular()} }
                 TextColor({color})
                 --
                 TurnGlow
@@ -143,6 +146,14 @@ fn show_turn(
     }
 }
 
+/// Sets the size of a marker's text, if it's a new one.
+fn resize(mut font: Mut<TextFont>, size: f32) {
+    let size = FontSize::Px(size);
+    if font.font_size != size {
+        font.font_size = size;
+    }
+}
+
 fn place_markers(
     layout: Res<TableLayout>,
     now: Res<TableNow>,
@@ -182,7 +193,7 @@ fn place_markers(
                     badge_size,
                 );
                 for &grandchild in badge_children {
-                    let Ok((mut text, mut font)) = counts.get_mut(grandchild) else {
+                    let Ok((mut text, font)) = counts.get_mut(grandchild) else {
                         continue;
                     };
                     if text.0 != count {
@@ -190,14 +201,12 @@ fn place_markers(
                     }
                     // A squeezed window can shrink markers to nothing, but text
                     // can't be sized 0.
-                    font.set_if_neq(TextFont::from_font_size(
-                        (badge_size.y * COUNT_SHARE).max(1.),
-                    ));
+                    resize(font, (badge_size.y * COUNT_SHARE).max(1.));
                 }
             }
-            if let Ok((mut name_transform, mut font)) = names.get_mut(child) {
+            if let Ok((mut name_transform, font)) = names.get_mut(child) {
                 let (font_size, below) = layout.marker_label();
-                font.set_if_neq(TextFont::from_font_size(font_size.max(1.)));
+                resize(font, font_size.max(1.));
                 name_transform.set_if_neq(Transform::from_xyz(0., below, 1.));
             }
         }
