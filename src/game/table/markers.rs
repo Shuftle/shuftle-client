@@ -1,20 +1,44 @@
-//! The other players around the table: their card backs, how many cards they
-//! hold, their names and whose turn it is.
+//! The players around the table: their pictures, names and how many cards they
+//! hold, and whose turn it is.
 
-use bevy::{ecs::schedule::common_conditions::any_with_component, prelude::*};
-use shuftlib::tressette::Seat;
+use bevy::{ecs::schedule::common_conditions::any_match_filter, prelude::*};
+use shuftlib::{
+    cards::italian::{ItalianRank, Suit},
+    tressette::{Seat, TressetteCard},
+};
 
-use super::{THEM_COLOR, TURN_COLOR, US_COLOR, put, side};
+use super::{player_name, side};
 use crate::{
     assets::CardImages,
     game::{
-        felt::{Badge, Glow},
-        layout::{Place, TableLayout},
+        layout::{
+            Place, SEAT_AVATAR, SEAT_COUNT, SEAT_HEIGHT, SEAT_NAME_SIZE, SEAT_TAG,
+            SEAT_TAG_OVERLAP, TableLayout,
+        },
         messages::{POV, TableNow, TableSystems},
     },
     state::AppState,
-    ui::text::regular,
+    ui::{
+        text::{small, strong},
+        theme::*,
+    },
 };
+
+/// The part of a card's image a player's picture shows: the figure's head and
+/// shoulders.
+const PORTRAIT: Rect = Rect {
+    min: Vec2::new(22., 18.),
+    max: Vec2::new(290., 286.),
+};
+/// Size of the POV player's picture.
+const POV_AVATAR: f32 = 44.;
+/// Space between the POV player's picture and name.
+const POV_GAP: f32 = 8.;
+/// The sign over the picture of the player to play, its size, and how far
+/// above the picture it starts.
+const POINTER: &str = "▼";
+const POINTER_SIZE: f32 = 48.;
+const POINTER_RISE: f32 = 47.;
 
 /// Returns the colour of the team `seat` plays for.
 fn team_color(seat: Seat) -> Color {
@@ -25,20 +49,15 @@ fn team_color(seat: Seat) -> Color {
     }
 }
 
-/// Size of a turn glow, relative to its marker.
-const GLOW_SCALE: f32 = 1.7;
-/// A turn glow's opacity swings this much either side of its middle, once a
-/// second.
-const PULSE_MIDDLE: f32 = 0.55;
-const PULSE_SWING: f32 = 0.3;
-/// Height of the card count, as a share of its badge's, and its colour, dark on
-/// the white badge.
-const COUNT_SHARE: f32 = 0.6;
-const COUNT_COLOR: Color = Color::srgb(0.1, 0.1, 0.1);
-/// Depth of a badge, over its marker.
-const BADGE_Z: f32 = 1.;
-/// Depth of a marker.
-const MARKER_Z: f32 = 20.;
+/// Returns the suit of the king that pictures the player at `seat`.
+fn portrait_suit(seat: Seat) -> Suit {
+    match seat {
+        Seat::South => Suit::Cups,
+        Seat::North => Suit::Coins,
+        Seat::East => Suit::Clubs,
+        Seat::West => Suit::Swords,
+    }
+}
 
 pub(super) struct MarkersPlugin;
 
@@ -47,14 +66,18 @@ impl Plugin for MarkersPlugin {
         app.add_systems(
             Update,
             (
+                // Seats and names appear a moment after they're spawned.
                 place_markers.run_if(
                     resource_exists_and_changed::<TableNow>
-                        .or_else(resource_changed::<TableLayout>),
+                        .or_else(resource_changed::<TableLayout>)
+                        .or_else(any_match_filter::<Added<Marker>>),
+                ),
+                place_pov.run_if(
+                    resource_changed::<TableLayout>.or_else(any_match_filter::<Added<PovName>>),
                 ),
                 show_turn.run_if(
-                    any_with_component::<Pulse>
-                        .or_else(resource_exists_and_changed::<TableNow>)
-                        .or_else(resource_changed::<TableLayout>),
+                    resource_exists_and_changed::<TableNow>
+                        .or_else(any_match_filter::<Added<TurnPointer>>),
                 ),
             )
                 .run_if(in_state(AppState::InGame))
@@ -63,179 +86,226 @@ impl Plugin for MarkersPlugin {
     }
 }
 
-/// Spawns the markers of the players other than the POV one.
-pub(super) fn spawn_markers(
-    commands: &mut Commands,
-    images: &CardImages,
-    glow: &Glow,
-    badge: &Badge,
-) {
-    let scoped = DespawnOnExit(AppState::InGame);
-
-    // The other players are shown by a card back with how many cards they
-    // hold, named in their team's colour and glowing when it's their turn.
-    let card_back = images.back.clone();
+/// Spawns the other players' seats, and the POV player's picture and name.
+pub(super) fn spawn_markers(commands: &mut Commands, images: &CardImages) {
+    let king = |seat| images.face(TressetteCard::new(ItalianRank::King, portrait_suit(seat)));
+    let ignore = Pickable::IGNORE;
     for seat in Seat::ALL.into_iter().filter(|&seat| seat != POV) {
         let marker = Marker(seat);
-        let name = seat.to_string();
-        let color = team_color(seat);
-        let scoped = scoped.clone();
+        let card_back = images.back.clone();
+        let scoped = DespawnOnExit(AppState::InGame);
         commands.spawn_scene(bsn! {
             marker
             scoped
-            Sprite { image: {card_back.clone()} }
+            ignore
+            Node {
+                position_type: PositionType::Absolute,
+                height: px(SEAT_HEIGHT),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+            }
             Children [
-                MarkerBadge
-                Sprite { image: {badge.0.clone()} }
+                @avatar(seat, king(seat), SEAT_AVATAR)
+                --
+                @name_tag(seat)
+                Node {
+                    width: FULL,
+                    margin: {UiRect::top(px(-SEAT_TAG_OVERLAP))},
+                }
+                --
+                Node {
+                    height: px(SEAT_COUNT),
+                    align_items: AlignItems::Center,
+                    column_gap: px(COUNT_GAP),
+                }
+                ignore
                 Children [
+                    Node {
+                        width: px(COUNT_CARD.x),
+                        height: px(COUNT_CARD.y),
+                    }
+                    ImageNode { image: {card_back} }
+                    ignore
+                    --
                     MarkerCount
-                    Text2d
-                    TextFont { font: {regular()} }
-                    TextColor(COUNT_COLOR)
-                    Transform { translation: {Vec3::Z} }
+                    @small("")
+                    ignore
                 ]
-                --
-                MarkerName
-                Text2d({name})
-                TextFont { font: {regular()} }
-                TextColor({color})
-                --
-                TurnGlow
-                Sprite { image: {glow.0.clone()} }
-                Transform { translation: {Vec3::NEG_Z} }
-                Visibility::Hidden
             ]
+        });
+    }
+
+    let scoped = DespawnOnExit(AppState::InGame);
+    commands.spawn_scene(bsn! {
+        PovRow
+        scoped
+        ignore
+        Node {
+            position_type: PositionType::Absolute,
+            align_items: AlignItems::Center,
+            column_gap: px(POV_GAP),
+        }
+        Children [
+            @avatar(POV, king(POV), POV_AVATAR)
+            --
+            PovName
+            @name_tag(POV)
+        ]
+    });
+}
+
+/// The picture of the player at `seat`: the figure of `card`, in a ring, with
+/// the sign that shows over it while they're to play.
+fn avatar(seat: Seat, card: Handle<Image>, size: f32) -> impl Scene {
+    let ignore = Pickable::IGNORE;
+    let pointer = TurnPointer(seat);
+    bsn! {
+        Node {
+            width: px(size),
+            height: px(size),
+            flex_shrink: 0.,
+            border: {UiRect::all(px(AVATAR_RING))},
+            border_radius: {BorderRadius::MAX},
+        }
+        BorderColor::all(TEXT)
+        BackgroundColor(TEXT)
+        ImageNode {
+            image: {card},
+            rect: {Some(PORTRAIT)},
+        }
+        ignore
+        Children [
+            pointer
+            ignore
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(-POINTER_RISE),
+                width: FULL,
+                justify_content: JustifyContent::Center,
+            }
+            Visibility::Hidden
+            Children [
+                @strong(POINTER, POINTER_SIZE, GOLD)
+                ignore
+            ]
+        ]
+    }
+}
+
+/// The name of the player at `seat`, centred in a tag underlined in their
+/// team's colour. It's as wide as it's told to be, whatever the name.
+fn name_tag(seat: Seat) -> impl Scene {
+    let ignore = Pickable::IGNORE;
+    let text = player_name(seat);
+    let edge = BorderColor {
+        bottom: team_color(seat),
+        ..BorderColor::all(Color::NONE)
+    };
+    let no_wrap = TextLayout::no_wrap();
+    bsn! {
+        ignore
+        Node {
+            height: px(SEAT_TAG),
+            align_items: AlignItems::Center,
+            padding: {UiRect::horizontal(px(TAG_PADDING))},
+            border: {UiRect::bottom(px(TAG_UNDERLINE))},
+            border_radius: {BorderRadius::all(px(TAG_RADIUS))},
+            overflow: Overflow::clip(),
+        }
+        BackgroundColor(SURFACE)
+        edge
+        Children [
+            @strong(&text, SEAT_NAME_SIZE, TEXT)
+            // Centred while it fits, and cut at its end when it doesn't.
+            Node {
+                flex_shrink: 0.,
+                margin: {UiRect::horizontal(Val::Auto)},
+            }
+            no_wrap
+            ignore
+        ]
+    }
+}
+
+/// Puts the other players' seats where the layout has them, showing how many
+/// cards they hold.
+fn place_markers(
+    layout: Res<TableLayout>,
+    now: Res<TableNow>,
+    mut markers: Query<(Entity, &Marker, &mut Node, &mut UiTransform)>,
+    children: Query<&Children>,
+    mut counts: Query<&mut Text, With<MarkerCount>>,
+) {
+    let scale = layout.seat_scale();
+    // A squeezed window can shrink seats to nothing, but not to a scale.
+    let shown = scale.max(f32::EPSILON);
+    for (entity, marker, mut node, mut transform) in &mut markers {
+        let place = Place::Marker(side(marker.0));
+        // Sized before scaling, around the same centre.
+        let width = layout.card_size(place).x / shown;
+        let centre = layout.position(place);
+        let left = px(layout.size.x * 0.5 + centre.x - width * 0.5);
+        let top = px(layout.size.y * 0.5 - centre.y - SEAT_HEIGHT * 0.5);
+        if node.left != left || node.top != top || node.width != px(width) {
+            node.left = left;
+            node.top = top;
+            node.width = px(width);
+            transform.scale = Vec2::splat(scale);
+        }
+
+        let count = now.hand_sizes[marker.0].to_string();
+        for child in children.iter_descendants(entity) {
+            if let Ok(mut text) = counts.get_mut(child)
+                && text.0 != count
+            {
+                text.0 = count.clone();
+            }
+        }
+    }
+}
+
+/// Puts the POV player's picture and name at the bottom left, above the hand.
+fn place_pov(
+    layout: Res<TableLayout>,
+    mut row: Single<&mut Node, (With<PovRow>, Without<PovName>)>,
+    mut name: Single<&mut Node, With<PovName>>,
+) {
+    let (corner, margin) = layout.pov_row();
+    row.left = px(margin);
+    row.bottom = px(layout.size.y * 0.5 + corner.y);
+    // As wide as the other players' tags.
+    name.width = px(layout.card_size(Place::Marker(side(POV))).x);
+}
+
+/// Shows whose turn it is, with the sign over their picture.
+fn show_turn(now: Res<TableNow>, mut pointers: Query<(&TurnPointer, &mut Visibility)>) {
+    for (pointer, mut visibility) in &mut pointers {
+        visibility.set_if_neq(if now.to_act == Some(pointer.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
         });
     }
 }
 
-/// Places the other players' markers, showing how many cards they hold.
-/// Shows whose turn it is: a glow pulsing behind the marker of the player to
-/// play. The POV player's turn shows in the glow around their playable cards.
-fn show_turn(
-    layout: Res<TableLayout>,
-    now: Res<TableNow>,
-    time: Res<Time>,
-    markers: Query<(&Marker, &Children)>,
-    mut glows: Query<(&mut Sprite, &mut Visibility), With<TurnGlow>>,
-    mut commands: Commands,
-) {
-    let to_act = now.to_act;
-    for (marker, children) in &markers {
-        for &child in children {
-            let Ok((mut sprite, mut visibility)) = glows.get_mut(child) else {
-                continue;
-            };
-            if to_act != Some(marker.0) {
-                if visibility.set_if_neq(Visibility::Hidden) {
-                    commands.entity(child).remove::<Pulse>();
-                }
-                continue;
-            }
-            if visibility.set_if_neq(Visibility::Inherited) {
-                commands.entity(child).insert(Pulse);
-            }
-            let size = layout.card_size(Place::Marker(side(marker.0))) * GLOW_SCALE;
-            if sprite.custom_size != Some(size) {
-                sprite.custom_size = Some(size);
-            }
-            let pulse =
-                PULSE_MIDDLE + PULSE_SWING * (time.elapsed_secs() * std::f32::consts::TAU).sin();
-            sprite.color = TURN_COLOR.with_alpha(pulse);
-        }
-    }
-}
-
-/// Sets the size of a marker's text, if it's a new one.
-fn resize(mut font: Mut<TextFont>, size: f32) {
-    let size = FontSize::Px(size);
-    if font.font_size != size {
-        font.font_size = size;
-    }
-}
-
-fn place_markers(
-    layout: Res<TableLayout>,
-    now: Res<TableNow>,
-    mut markers: Query<(&Marker, &Children, &mut Transform, &mut Sprite)>,
-    mut badges: Query<
-        (&Children, &mut Transform, &mut Sprite),
-        (With<MarkerBadge>, Without<Marker>),
-    >,
-    mut counts: Query<(&mut Text2d, &mut TextFont), (With<MarkerCount>, Without<MarkerName>)>,
-    mut names: Query<
-        (&mut Transform, &mut TextFont),
-        (With<MarkerName>, Without<Marker>, Without<MarkerBadge>),
-    >,
-) {
-    for (marker, children, mut transform, mut sprite) in &mut markers {
-        let place = Place::Marker(side(marker.0));
-        let size = layout.card_size(place);
-        put(
-            &mut transform,
-            &mut sprite,
-            layout.position(place).extend(MARKER_Z),
-            size,
-        );
-
-        let count = now.hand_sizes[marker.0].to_string();
-        for &child in children {
-            if let Ok((badge_children, mut badge_transform, mut badge_sprite)) =
-                badges.get_mut(child)
-            {
-                let badge = Place::Badge(side(marker.0));
-                let badge_size = layout.card_size(badge);
-                let corner = layout.position(badge) - layout.position(place);
-                put(
-                    &mut badge_transform,
-                    &mut badge_sprite,
-                    corner.extend(BADGE_Z),
-                    badge_size,
-                );
-                for &grandchild in badge_children {
-                    let Ok((mut text, font)) = counts.get_mut(grandchild) else {
-                        continue;
-                    };
-                    if text.0 != count {
-                        text.0 = count.clone();
-                    }
-                    // A squeezed window can shrink markers to nothing, but text
-                    // can't be sized 0.
-                    resize(font, (badge_size.y * COUNT_SHARE).max(1.));
-                }
-            }
-            if let Ok((mut name_transform, font)) = names.get_mut(child) {
-                let (font_size, below) = layout.marker_label();
-                resize(font, font_size.max(1.));
-                name_transform.set_if_neq(Transform::from_xyz(0., below, 1.));
-            }
-        }
-    }
-}
-
-/// The card back standing for another player's hand.
+/// Another player's seat.
 #[derive(Component, Clone)]
 struct Marker(Seat);
 
-/// The white badge in a marker's corner.
-#[derive(Component, Default, Clone)]
-struct MarkerBadge;
-
-/// The number of cards on a marker, on its badge.
+/// The number of cards in a seat.
 #[derive(Component, Default, Clone)]
 struct MarkerCount;
 
-/// The halo around a marker, shown while that player is to play.
-#[derive(Component, Default, Clone)]
-struct TurnGlow;
+/// The sign over a player's picture, shown while they're to play.
+#[derive(Component, Clone)]
+struct TurnPointer(Seat);
 
-/// On a turn glow while it's shown, and pulses.
-#[derive(Component)]
-pub(super) struct Pulse;
-
-/// The name under a marker.
+/// The POV player's picture and name.
 #[derive(Component, Default, Clone)]
-struct MarkerName;
+struct PovRow;
+
+#[derive(Component, Default, Clone)]
+struct PovName;
 
 #[cfg(test)]
 mod tests {
@@ -249,8 +319,10 @@ mod tests {
 
     /// Cases for properties, each of which starts an app.
     const CASES: u32 = 32;
+    /// How far off a position may be by rounding.
+    const CLOSE: f32 = 0.01;
 
-    /// The count on the badge of `seat`, and whether its turn glow shows.
+    /// The count in the seat of `seat`, and whether its turn sign shows.
     fn marker(table: &mut Table, seat: Seat) -> (String, bool) {
         let world = table.app.world_mut();
         let mut markers = world.query::<(Entity, &Marker)>();
@@ -262,21 +334,21 @@ mod tests {
         let mut parts = vec![marker];
         let mut children = world.query::<&Children>();
         let mut count = String::new();
-        let mut glowing = false;
+        let mut pointed = false;
         while let Some(part) = parts.pop() {
             if let Ok(below) = children.get(world, part) {
                 parts.extend(below.iter());
             }
             if world.get::<MarkerCount>(part).is_some() {
                 count = world
-                    .get::<Text2d>(part)
+                    .get::<Text>(part)
                     .map_or_else(String::new, |text| text.0.clone());
             }
-            if world.get::<TurnGlow>(part).is_some() {
-                glowing = world.get::<Visibility>(part) != Some(&Visibility::Hidden);
+            if world.get::<TurnPointer>(part).is_some() {
+                pointed = world.get::<Visibility>(part) != Some(&Visibility::Hidden);
             }
         }
-        (count, glowing)
+        (count, pointed)
     }
 
     #[test]
@@ -287,16 +359,28 @@ mod tests {
         table.resize(UPRIGHT);
         table.settle();
 
+        let px = |val: Val| match val {
+            Val::Px(px) => px,
+            _ => panic!("a seat is placed in pixels, not {val:?}"),
+        };
         let places: Vec<(Seat, Vec2)> = table
             .app
             .world_mut()
-            .query::<(&Marker, &Transform)>()
+            .query::<(&Marker, &Node)>()
             .iter(table.app.world())
-            .map(|(marker, at)| (marker.0, at.translation.truncate()))
+            .map(|(marker, node)| {
+                let x = px(node.left) + px(node.width) * 0.5 - UPRIGHT.x * 0.5;
+                let y = UPRIGHT.y * 0.5 - px(node.top) - px(node.height) * 0.5;
+                (marker.0, Vec2::new(x, y))
+            })
             .collect();
         assert_eq!(places.len(), Seat::ALL.len() - 1);
         for (seat, at) in places {
-            assert_eq!(at, table.place(Place::Marker(side(seat))));
+            let expected = table.place(Place::Marker(side(seat)));
+            assert!(
+                at.distance(expected) < CLOSE,
+                "{seat} at {at}, not {expected}"
+            );
         }
     }
 

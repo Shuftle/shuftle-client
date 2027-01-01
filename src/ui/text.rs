@@ -71,6 +71,11 @@ pub fn small(text: &str) -> impl Scene {
     styled(text, SANS, FontWeight::NORMAL, FONT_SMALL, TEXT_DIM)
 }
 
+/// Bold text of a given size, like a name, a score or a result.
+pub fn strong(text: &str, size: f32, color: Color) -> impl Scene {
+    styled(text, SANS, FontWeight::BOLD, size, color)
+}
+
 /// The label of a button, in `color`. Taps land on the button, not on it.
 pub fn button_label(text: &str, color: Color) -> impl Scene {
     let ignore = Pickable::IGNORE;
@@ -81,10 +86,10 @@ pub fn button_label(text: &str, color: Color) -> impl Scene {
 }
 
 /// The sign on an icon button. Taps land on the button, not on it.
-pub fn icon_label(sign: &str, size: f32) -> impl Scene {
+pub fn icon_label(sign: &str) -> impl Scene {
     let ignore = Pickable::IGNORE;
     bsn! {
-        @styled(sign, SANS, FontWeight::BOLD, size, TEXT)
+        @styled(sign, SANS, FontWeight::BOLD, FONT_ARROW, TEXT)
         ignore
     }
 }

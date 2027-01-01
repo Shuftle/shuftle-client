@@ -16,10 +16,9 @@ use shuftlib::tressette::{Seat, Team, TressetteCard};
 
 use self::{
     cards::{Arrived, Card, CardsPlugin, Spot, Travel, enable_pov, play_card, travel_start},
-    markers::{MarkersPlugin, Pulse, spawn_markers},
+    markers::{MarkersPlugin, spawn_markers},
 };
 use super::{
-    felt::{Badge, Glow},
     layout::{Place, Side, TableLayout},
     messages::{POV, PlayCard, RestartGame, TableEvent, TableNow, TableSystems, TableUpdate},
 };
@@ -81,12 +80,26 @@ const COLLECTION_DELAY: f32 = 2.;
 /// Seconds before another player's card is shown.
 const PLAY_DELAY: f32 = 0.7;
 
-/// Colour of what shows whose turn it is.
-const TURN_COLOR: Color = Color::srgb(1., 0.84, 0.45);
+/// Returns what the player at `seat` is called.
+fn player_name(seat: Seat) -> String {
+    if seat == POV {
+        "You".into()
+    } else {
+        seat.to_string()
+    }
+}
 
-/// Colours of the POV player's team, and of the other one.
-pub const US_COLOR: Color = Color::srgb(0.55, 0.78, 1.);
-pub const THEM_COLOR: Color = Color::srgb(1., 0.6, 0.55);
+/// Returns the names of the players of the POV player's team, the POV player
+/// first, or of the other team.
+pub fn team_names(ours: bool) -> String {
+    let mut seats: Vec<_> = Seat::ALL
+        .into_iter()
+        .filter(|&seat| (seat.team() == POV.team()) == ours)
+        .collect();
+    seats.sort_by_key(|&seat| seat != POV);
+    let names: Vec<_> = seats.into_iter().map(player_name).collect();
+    names.join(" and ")
+}
 
 pub struct TablePlugin;
 
@@ -112,9 +125,7 @@ impl Plugin for TablePlugin {
                 // needs them: what moves, and what only gets on while frames
                 // are drawn.
                 redraw.run_if(
-                    any_with_component::<Travel>
-                        .or_else(any_with_component::<Pulse>)
-                        .or_else(any_with_component::<DelayedCommandQueue>),
+                    any_with_component::<Travel>.or_else(any_with_component::<DelayedCommandQueue>),
                 ),
             )
             .add_observer(card_arrived)
@@ -132,13 +143,13 @@ fn end_game(mut commands: Commands) {
 
 /// System called at the beginning of every game, once its images are loaded,
 /// to set the table.
-fn init_scene(mut commands: Commands, images: Res<CardImages>, glow: Res<Glow>, badge: Res<Badge>) {
+fn init_scene(mut commands: Commands, images: Res<CardImages>) {
     commands.insert_resource(Playback::default());
     commands.insert_resource(TableNow::default());
     commands.insert_resource(ShownScore::default());
     commands.insert_resource(CardsBeingCollected::default());
 
-    spawn_markers(&mut commands, &images, &glow, &badge);
+    spawn_markers(&mut commands, &images);
 }
 
 /// Queues the updates that came in, and starts showing them if the table is

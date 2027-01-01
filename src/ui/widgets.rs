@@ -28,8 +28,24 @@ pub enum ButtonLook {
     Muted,
     /// Solid gold, for the main action of a screen.
     Gold,
-    /// Only its sign, for the way back in the bar at the top.
+    /// Only its text, for the way back and for links.
     Bare,
+}
+
+/// An underlined line of text that can be tapped, for an action on the side.
+pub fn link_button(label: &str) -> impl Scene {
+    let ignore = Pickable::IGNORE;
+    bsn! {
+        @button(ButtonLook::Bare, BUTTON_PADDING, BUTTON_RADIUS)
+        Node { min_height: px(MIN_TAP) }
+        Children [
+            @body(label)
+            TextColor(TEXT_DIM)
+            Underline
+            // Taps land on the button, not its label.
+            ignore
+        ]
+    }
 }
 
 /// A button, as wide as its column allows, for any action but the main one.
@@ -51,6 +67,20 @@ fn wide_button(label: &str, look: ButtonLook) -> impl Scene {
             min_height: px(BUTTON_HEIGHT),
         }
         Children [ @button_label(label, label_color(look)) ]
+    }
+}
+
+/// A tall button with `content` in a column, spread over its height, as wide
+/// as its column.
+pub fn tile_button(content: impl SceneList) -> impl Scene {
+    bsn! {
+        @button(ButtonLook::Muted, TILE_PADDING, TILE_RADIUS)
+        Node {
+            height: px(TILE_HEIGHT),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceBetween,
+        }
+        Children [ {content} ]
     }
 }
 
@@ -77,8 +107,8 @@ fn button(look: ButtonLook, padding: Vec2, radius: f32) -> impl Scene {
     }
 }
 
-/// The shadow that lifts a button or option off the felt.
-fn soft_shadow() -> BoxShadow {
+/// The shadow that lifts a button, option or card off the felt.
+pub fn soft_shadow() -> BoxShadow {
     BoxShadow::new(SHADOW, px(0), px(SHADOW_OFFSET), px(0), px(SHADOW_BLUR))
 }
 
@@ -102,8 +132,8 @@ pub struct ChoiceOption<T> {
     pub image: String,
 }
 
-/// A row of choices: `label` above a tile per option, all the same size and
-/// centred, with the one whose value is `chosen` checked. Picking one triggers
+/// A row of choices: `label` above a tile per option, all sharing the row's
+/// width equally, with the one whose value is `chosen` checked. Picking one triggers
 /// `ValueChange<Entity>` on the row, with the tile's entity, whose [`Choice`]
 /// holds the value.
 pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static>(
@@ -122,7 +152,6 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
         Node {
             width: FULL,
             flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
             row_gap: px(ITEM_GAP),
         }
         Children [
@@ -130,10 +159,9 @@ pub fn choice_row<T: Clone + Default + PartialEq + Send + Sync + Unpin + 'static
             --
             Node {
                 width: FULL,
-                justify_content: JustifyContent::Center,
                 flex_wrap: FlexWrap::Wrap,
-                column_gap: px(ITEM_GAP),
-                row_gap: px(ITEM_GAP),
+                column_gap: px(CHOICE_GAP),
+                row_gap: px(CHOICE_GAP),
             }
             RadioGroup
             Children [ {options} ]
@@ -153,11 +181,13 @@ fn choice(name: &str, image: String) -> impl Scene {
         RadioButton
         Hovered
         Node {
-            width: px(CHOICE_WIDTH),
+            flex_grow: 1.,
+            flex_basis: px(CHOICE_MIN_WIDTH),
+            min_width: px(0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             row_gap: px(CHOICE_GAP),
-            padding: {UiRect::all(px(CHOICE_PADDING))},
+            padding: {UiRect::axes(px(CHOICE_PADDING.x), px(CHOICE_PADDING.y))},
             border: {UiRect::all(px(CHOICE_BORDER))},
             border_radius: {BorderRadius::all(px(BUTTON_RADIUS))},
         }
@@ -173,6 +203,13 @@ fn choice(name: &str, image: String) -> impl Scene {
             ignore
             --
             @body(name)
+            TextFont { font_size: FontSize::Px(FONT_CHOICE) }
+            // A name too long for the option goes on more lines, even inside
+            // a word.
+            TextLayout {
+                justify: Justify::Center,
+                linebreak: LineBreak::WordOrCharacter,
+            }
             // Taps land on the option, not its name.
             ignore
         ]
@@ -185,6 +222,39 @@ pub fn screen_padding() -> UiRect {
     UiRect {
         top: px(SAFE_TOP + GUTTER),
         ..UiRect::all(px(GUTTER))
+    }
+}
+
+/// The dimmed screen behind a dialog, over the rest, with the dialog in its
+/// middle.
+pub fn backdrop() -> impl Scene {
+    bsn! {
+        @full_screen()
+        Node {
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            padding: {UiRect::all(px(DIALOG_MARGIN))},
+        }
+        BackgroundColor(SCRIM)
+        GlobalZIndex(1)
+    }
+}
+
+/// The box of a dialog on a [`backdrop`], with its content in a centred column.
+pub fn dialog_box() -> impl Scene {
+    bsn! {
+        Node {
+            width: FULL,
+            max_width: px(DIALOG_MAX_WIDTH),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(ITEM_GAP),
+            padding: {UiRect::axes(px(DIALOG_PADDING.x), px(DIALOG_PADDING.y))},
+            border: {UiRect::all(px(DIALOG_EDGE))},
+            border_radius: {BorderRadius::all(px(DIALOG_RADIUS))},
+        }
+        BackgroundColor(SURFACE)
+        BorderColor::all(GOLD)
     }
 }
 
@@ -342,26 +412,17 @@ pub fn app_bar(content: impl SceneList) -> impl Scene {
     }
 }
 
-/// The arrow back to the screen above.
-pub fn back_arrow() -> impl Scene {
-    round_button("←", FONT_ARROW, ButtonLook::Bare)
-}
-
-/// A round button showing a single sign, as big as Android's minimum touch
+/// The arrow back to the screen above, as big as Android's minimum touch
 /// target.
-pub fn icon_button(sign: &str) -> impl Scene {
-    round_button(sign, FONT_ICON, ButtonLook::Muted)
-}
-
-fn round_button(sign: &str, size: f32, look: ButtonLook) -> impl Scene {
+pub fn back_arrow() -> impl Scene {
     bsn! {
-        @button(look, Vec2::ZERO, MIN_TAP * 0.5)
+        @button(ButtonLook::Bare, Vec2::ZERO, MIN_TAP * 0.5)
         Node {
             width: px(MIN_TAP),
             height: px(MIN_TAP),
             flex_shrink: 0.,
         }
-        Children [ @icon_label(sign, size) ]
+        Children [ @icon_label("←") ]
     }
 }
 

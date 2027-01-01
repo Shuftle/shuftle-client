@@ -2,11 +2,10 @@
 
 use bevy::{prelude::*, ui_widgets::Activate};
 
-use super::go_to;
+use super::{brand::brand, go_to};
 use crate::{
     state::Screen,
     ui::{
-        text::title,
         theme::ITEM_GAP,
         widgets::{equal_share, full_screen, main_button, menu_button, screen_padding},
     },
@@ -37,7 +36,7 @@ pub fn scene() -> impl Scene {
                 align_items: AlignItems::Center,
             }
             Children [
-                @title("Shuftle")
+                @brand()
             ]
             --
             @equal_share()

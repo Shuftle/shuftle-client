@@ -2,11 +2,14 @@
 
 use bevy::{prelude::*, text::LineHeight, ui_widgets::Activate};
 
+use super::brand::brand;
 use crate::{
     state::Screen,
     ui::{
         text::{body, small},
-        theme::{FULL, ITEM_GAP, PARAGRAPH_GAP, PARAGRAPH_LINE_HEIGHT, SECTION_GAP},
+        theme::{
+            FULL, ITEM_GAP, LINK_MIN_WIDTH, PARAGRAPH_GAP, PARAGRAPH_LINE_HEIGHT, SECTION_GAP,
+        },
         widgets::{menu_button, screen},
     },
 };
@@ -24,7 +27,7 @@ const SOURCE_URL: &str = "https://github.com/Shuftle";
 /// The game's page on the web.
 const WEBSITE_URL: &str = "https://vitkorp.eu/shuftle";
 
-/// The text at the top, and the links with the version under them at the
+/// The name and version at the top, the text under them, and the links at the
 /// bottom.
 pub fn scene() -> impl Scene {
     let paragraphs: Vec<_> = ABOUT
@@ -56,32 +59,48 @@ pub fn scene() -> impl Scene {
                     flex_direction: FlexDirection::Column,
                     row_gap: px(PARAGRAPH_GAP),
                 }
-                Children [ {paragraphs} ]
-                --
-                Node {
-                    width: FULL,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: px(SECTION_GAP),
-                }
                 Children [
                     Node {
-                        width: FULL,
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
-                        row_gap: px(ITEM_GAP),
+                        padding: {UiRect::vertical(px(PARAGRAPH_GAP))},
                     }
                     Children [
-                        @menu_button("Source code") on(open(SOURCE_URL))
+                        @brand()
                         --
-                        @menu_button("Website") on(open(WEBSITE_URL))
+                        @small(&version)
                     ]
                     --
-                    @small(&version)
+                    {paragraphs}
+                ]
+                --
+                // Side by side where they fit, one above the other otherwise.
+                Node {
+                    width: FULL,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(ITEM_GAP),
+                    row_gap: px(ITEM_GAP),
+                }
+                Children [
+                    @link("Source code", SOURCE_URL)
+                    --
+                    @link("Website", WEBSITE_URL)
                 ]
             ]
         },
     )
+}
+
+/// A button opening `url`, sharing its row when there's room.
+fn link(label: &str, url: &'static str) -> impl Scene {
+    bsn! {
+        Node {
+            flex_grow: 1.,
+            flex_basis: px(LINK_MIN_WIDTH),
+            justify_content: JustifyContent::Center,
+        }
+        Children [ @menu_button(label) on(open(url)) ]
+    }
 }
 
 /// Returns what opens `url` in the system's browser when a button is
